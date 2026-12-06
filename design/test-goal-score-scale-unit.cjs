@@ -113,5 +113,39 @@ const calib = () => { const row = {}; context.__goalTest.fillCalib(row); return 
   assert.match(chip(), /<b>33.33%<\/b>/);
   assert.match(chip(), /<em>已达标<\/em>/);
   assert.doesNotMatch(calib(), /0\.00000/);
+  // Regression: after switching from nine subjects to physics/chemistry/biology,
+  // the global and historical lists still contain the dropped subjects.
+  const names = ['语文','数学','英语','物理','化学','生物'];
+  const configs = names.map((name,i)=>({name,defaultMax:i<3?150:100}));
+  const scores = Object.fromEntries(names.map((name,i)=>[name,{actual:[81,87,106,54,68,63][i],max:configs[i].defaultMax}]));
+  const historical = {exam_date:'2026-01-26',scores:{历史:{actual:50,max:100},地理:{actual:77,max:100},政治:{actual:63,max:100}}};
+  const current = {exam_date:'2026-11-11',scores};
+  context.SUBJECTS = [...names,'历史','地理','政治'];
+  const goals = Object.fromEntries(names.map((name,i)=>[name,[115,115,120,75,85,85][i]]));
+  await fixture([historical,current],configs,{subjects:goals,totalGoal:595});
+  const debug = context.__v33.debug();
+  assert.deepEqual(Array.from(debug.subs),names);
+  assert.equal(debug.rec.sum,459);
+  assert.equal(debug.rec.totalMax,750);
+  assert.equal(debug.rec.rawMax,750);
+  assert.equal(debug.rec.singleExam,true);
+  assert.equal(debug.rec.comparison.gap,'还差 136 分');
+  assert.match(summary(), /459\/750 分/);
+  assert.match(summary(), /595\/750 分/);
+  assert.match(calib(), /还差 136 分/);
+  // A configured subject without an individual target still belongs to the total.
+  const partialGoals = {...goals}; delete partialGoals.生物;
+  await fixture([historical,current],configs,{subjects:partialGoals,totalGoal:595});
+  assert.equal(context.__v33.debug().rec.sum,459);
+  assert.equal(context.__v33.debug().subs.length,6);
+  // Auto-summed target must exclude old goals, even before the editor is saved.
+  await fixture([historical,current],configs,{subjects:{...goals,历史:90},totalGoal:null});
+  assert.equal(context.__v33.debug().rec.comparison.targetText,'595');
+  // Preserve compatibility when no configuration is available.
+  context.SUBJECTS=[];
+  await fixture([historical,current],[],{subjects:goals,totalGoal:595});
+  assert.equal(context.__v33.debug().subs.length,9);
+  assert.equal(context.__v33.debug().rec.sum,649);
+  console.log('PASS: nine-to-six subject transition, configured untargeted subject, stale auto goal, legacy fallback');
   console.log('PASS: actual goal source, percentage-point gaps, zero/equal/above/below targets, scale down, hidden/missing records, invalid maxima, mixed totals, peak achievement, statistics linkage and decimal precision');
 })().catch(error => { console.error(error); process.exitCode = 1; });

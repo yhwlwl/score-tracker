@@ -40,11 +40,15 @@ function maxOf(sc,dft){return sc&&sc.max!=null?Number(sc.max):(dft||0)}
 function activeSubjects(){
   var seen={},out=[];
   function push(n,max){if(n&&!seen[n]){seen[n]=1;out.push({name:n,max:max||0})}}
-  (Array.isArray(state.subjectConfigs)?state.subjectConfigs:[]).forEach(function(s){
+  var st=ST();
+  var configs=st&&Array.isArray(st.subjectConfigs)?st.subjectConfigs:[];
+  configs.forEach(function(s){
     if(typeof s==="string")push(s);else push(s&&s.name,s&&(s.defaultMax||s.max));
   });
+  // Explicit current subject settings take precedence over historical exam subjects.
+  // Only legacy/uninitialized accounts without settings use the old discovery fallback.
+  if(out.length)return typeof window.sortSubjectNames==="function"?window.sortSubjectNames(out):out;
   (Array.isArray(window.SUBJECTS)?window.SUBJECTS:[]).forEach(function(n){push(typeof n==="string"?n:n&&n.name)});
-  var st=ST();
   ((st&&Array.isArray(st.exams))?st.exams:[]).forEach(function(e){
     ["scores","subjects"].forEach(function(k){
       var o=e[k];if(!o||typeof o!=="object")return;
@@ -86,7 +90,7 @@ function totalGoalValue(){
   if(!G.data)return null;
   if(G.data.totalGoal!=null)return Number(G.data.totalGoal);
   var sum=null;var gs=goalSubjects();
-  for(var k in gs){sum=(sum||0)+Number(gs[k])}
+  activeSubjects().forEach(function(s){if(gs[s.name]!=null)sum=(sum||0)+Number(gs[s.name]);});
   return sum;
 }
 
@@ -583,7 +587,7 @@ function injectStatsLinkage(){
     $all("tbody tr",hall).forEach(function(tr){
       var tds=$("td",tr)?tr.children:null;if(!tds||!tds.length)return;
       var name=(tds[0].textContent||"").trim();
-      if(!(name in g))return;
+      if(!(name in g)||!subs.some(function(s){return s.name===name}))return;
       tried++;
       var best=bestOf(name);
       var subject=subs.find(function(s){return s.name===name}),target=subject?goalRate(g[name],subject.max):null;
