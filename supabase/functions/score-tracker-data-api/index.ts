@@ -1,8 +1,11 @@
+import { aiReleaseCapabilities } from '../_shared/ai-release.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { examReflection } from "./reflection.ts";
-import { aiReleaseCapabilities } from '../_shared/ai-release.ts';
 import "../_shared/question-types.js";
+import { achievements } from "./achievements.ts";
+import "../_shared/exam-goals.js";
+const examGoals = (globalThis as any).ScoreExamGoals;
 
 const db = createClient(
   Deno.env.get("SUPABASE_URL") ?? "",
@@ -14,9 +17,9 @@ const DEF = [
   { name: "数学", default_max: 150, sort_order: 2 },
   { name: "英语", default_max: 150, sort_order: 3 },
   { name: "物理", default_max: 100, sort_order: 4 },
-  { name: "化学", default_max: 100, sort_order: 5 },
-  { name: "生物", default_max: 100, sort_order: 6 },
-  { name: "历史", default_max: 100, sort_order: 7 },
+  { name: "历史", default_max: 100, sort_order: 5 },
+  { name: "化学", default_max: 100, sort_order: 6 },
+  { name: "生物", default_max: 100, sort_order: 7 },
   { name: "地理", default_max: 100, sort_order: 8 },
   { name: "政治", default_max: 100, sort_order: 9 },
 ];
@@ -218,13 +221,13 @@ async function ensureModules(uid: string, configured: any[]) {
   }));
 }
 
-async function list(user: any) {
+async function list(user: any, goalAware = false) {
   const [configured, er, goalRes] = await Promise.all([
     subjects(user.id),
     db
       .from("score_tracker_exams")
       .select(
-        "id,name,exam_date,end_date,total_rank,total_participants,total_class_rank,total_class_participants,total_year_position_percent,total_class_position_percent,total_actual_score,total_raw_score,is_hidden,grade_level,created_at,updated_at,city_rank,city_participants,district_rank,district_participants,averages,reflection,reflection_revision,reflection_updated_at,question_type_scores"
+        "id,name,exam_date,end_date,total_rank,total_participants,total_class_rank,total_class_participants,total_year_position_percent,total_class_position_percent,total_actual_score,total_raw_score,is_hidden,grade_level,created_at,updated_at,city_rank,city_participants,district_rank,district_participants,averages,reflection,reflection_revision,reflection_updated_at,exam_goals,question_type_scores"
       )
       .eq("user_id", user.id)
       .order("exam_date")
@@ -233,10 +236,12 @@ async function list(user: any) {
   ]);
   if (er.error) throw er.error;
   const ids = (er.data ?? []).map((e: any) => e.id);
+  const modulesRequest = ensureModules(user.id, configured);
   let rows: any[] = [],
     examModules: any[] = [];
-  if (ids.length) {
-    const [sr, mr] = await Promise.all([
+  const [modules, scoreResults] = await Promise.all([
+    modulesRequest,
+    ids.length ? Promise.all([
       db
         .from("score_tracker_scores")
         .select(
@@ -250,13 +255,15 @@ async function list(user: any) {
         .eq("user_id", user.id)
         .in("exam_id", ids)
         .order("sort_order"),
-    ]);
+    ]) : Promise.resolve(null),
+  ]);
+  if (scoreResults) {
+    const [sr, mr] = scoreResults;
     if (sr.error) throw sr.error;
     if (mr.error) throw mr.error;
     rows = sr.data ?? [];
     examModules = mr.data ?? [];
   }
-  const modules = await ensureModules(user.id, configured);
   const exams = (er.data ?? []).map((e: any) => {
     const scores = Object.fromEntries(
       rows
@@ -309,10 +316,11 @@ async function list(user: any) {
   return {
     user: { id: user.id, username: user.username, originalUsername: user.original_username || user.username },
     subjects: configured,
+    examGoalVersion: 1,
     classification: classification(user),
     participantDefaults: user.participant_defaults || {},
     modules,
-    exams,
+    exams: goalAware ? exams : exams.filter((e:any)=>!examGoals.pending(e)),
     goal: goalRes && goalRes.goal ? goalRes.goal : null,
   };
 }
@@ -415,16 +423,22 @@ async function cleanAverages(uid: string, exam: any, rows: any[]) {
     if (!selected.length && !(key === "total" && score(exam.total_actual_score) !== null)) throw new Error("请先选择均分对应的科目");
     const max = selected.reduce((sum, r) => sum + r.max_score, 0);
     const entry: any = { basis: JSON.stringify(selected.map((r) => [r.subject, r.max_score]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)) };
-    for (const scope of ["class", "year"]) {
+    for (const scope of ["class", "year", "classMax", "yearMax", "undergraduate", "specialCutoff"]) {
       const v = source[scope];
       if (v === "" || v == null) continue;
-      if ((typeof v !== "number" && typeof v !== "string") || !String(v).trim()) throw new Error("均分请输入有效数字");
+      if ((typeof v !== "number" && typeof v !== "string") || !String(v).trim()) throw new Error("参考分数请输入有效数字");
       const n = score(v);
-      if (n === null || Math.abs(Number(v) * 100 - Math.round(Number(v) * 100)) > 0.000001) throw new Error("均分请输入 0～99999，最多两位小数");
-      if (!(key === "total" && score(exam.total_actual_score) !== null) && n > max) throw new Error("均分不能超过对应科目的最终满分");
+      if (n === null || Math.abs(Number(v) * 100 - Math.round(Number(v) * 100)) > 0.000001) throw new Error("参考分数请输入 0～99999，最多两位小数");
+      if (!(key === "total" && score(exam.total_actual_score) !== null) && n > max) throw new Error((scope === "undergraduate" || scope === "specialCutoff" ? "分数线" : scope.endsWith("Max") ? "最高分" : "均分") + "不能超过对应科目的最终满分");
       entry[scope] = n;
     }
-    if (entry.class !== undefined || entry.year !== undefined) cleaned[key] = entry;
+    const personal = key === "total" && score(exam.total_actual_score) !== null ? score(exam.total_actual_score) : selected.length && selected.every((r) => r.actual_score !== null) ? selected.reduce((sum, r) => sum + r.actual_score, 0) : null;
+    for (const [highest, mean] of [["classMax","class"],["yearMax","year"]]) {
+      if (entry[highest] === undefined) continue;
+      if ((personal !== null && entry[highest] + 0.000001 < personal) || (entry[mean] !== undefined && entry[highest] < entry[mean])) throw new Error("最高分不能低于个人最终分或对应均分，请核对");
+    }
+    if (entry.classMax !== undefined && entry.yearMax !== undefined && entry.classMax > entry.yearMax) throw new Error("班级最高分不能高于年级最高分，请核对");
+    if (["class","year","classMax","yearMax","undergraduate","specialCutoff"].some((k) => entry[k] !== undefined)) cleaned[key] = entry;
   }
   return cleaned;
 }
@@ -470,8 +484,19 @@ async function saveExam(uid: string, exam: any) {
     e2 = rankErr(cr, cn, "班级总排名");
   if (e1) return { error: e1, status: 400 };
   if (e2) return { error: e2, status: 400 };
-  const templates = await subjects(uid),
-    dm = new Map<string, number>(templates.map((x: any) => [x.name, x.defaultMax] as [string, number])),
+  const requestedId = String(exam?.id ?? "");
+  const rawModuleIds = Array.isArray(exam?.moduleIds)
+    ? [...new Set<string>(exam.moduleIds.map((x: any) => String(x ?? "")).filter(Boolean))].slice(0, 12)
+    : [];
+  const moduleOwnership = () => rawModuleIds.length
+    ? db.from("score_tracker_modules").select("id").eq("user_id", uid).in("id", rawModuleIds)
+    : Promise.resolve({ data: [], error: null });
+  const [templates, ownedExam, checkedModules] = await Promise.all([
+    subjects(uid),
+    requestedId ? db.from("score_tracker_exams").select("id,averages,exam_goals,total_rank,total_class_rank,total_year_position_percent,total_class_position_percent,total_actual_score,total_raw_score,city_rank,district_rank").eq("id", requestedId).eq("user_id", uid).maybeSingle() : Promise.resolve(null),
+    moduleOwnership(),
+  ]);
+  const dm = new Map<string, number>(templates.map((x: any) => [x.name, x.defaultMax] as [string, number])),
     entries = exam?.scores && typeof exam.scores === "object" ? Object.entries(exam.scores) : [];
   if (entries.length > 40) return { error: "单次考试最多记录 40 个科目/模块", status: 400 };
   const seen = new Set<string>(),
@@ -575,10 +600,83 @@ async function saveExam(uid: string, exam: any) {
   if (hasKey("averages")) values.averages = averages;
   // Omission preserves data from older clients; an explicit {} clears it.
   if (hasKey("question_type_scores")) values.question_type_scores = questionTypes;
+  let oldExam: any = null;
   if (id) {
-    const owned = await db.from("score_tracker_exams").select("id").eq("id", id).eq("user_id", uid).maybeSingle();
+    const owned = ownedExam!;
     if (owned.error) throw owned.error;
     if (!owned.data) return { error: "没有找到这次考试", status: 404 };
+    oldExam = owned.data;
+    // Legacy clients do not know cutoff fields. Never silently erase them on an ordinary edit.
+    if (hasKey("averages") && exam.cutoff_scores_version !== 1) {
+      for (const [key, old] of Object.entries(owned.data.averages || {}) as [string, any][]) {
+        if (!old || (old.undergraduate == null && old.specialCutoff == null)) continue;
+        const stillSelected = key === "total" || (key.startsWith("s:") && rows.some((r) => r.subject === key.slice(2))) || (key.startsWith("m:") && Array.isArray(exam.moduleIds) && exam.moduleIds.includes(key.slice(2)));
+        if (!stillSelected) continue;
+        if (averages[key] && averages[key].basis !== old.basis) return {error:"参考分数口径已变化，请使用最新版编辑分数线",status:400};
+        const next = averages[key] || {basis:old.basis};
+        for (const field of ["undergraduate","specialCutoff"]) if (next[field] == null && old[field] != null) next[field] = old[field];
+        averages[key] = next;
+      }
+    }
+    // Old clients replace means; preserve highest references with the original basis.
+    if (hasKey("averages") && exam.reference_scores_version !== 1) {
+      for (const [key, old] of Object.entries(owned.data.averages || {}) as [string, any][]) {
+        if (!old || (old.classMax == null && old.yearMax == null)) continue;
+        if (averages[key] && averages[key].basis !== old.basis) continue;
+        const next = averages[key] || { basis: old.basis };
+        for (const field of ["classMax","yearMax"]) if (next[field] == null && old[field] != null) next[field] = old[field];
+        averages[key] = next;
+      }
+    }
+  }
+  if (hasKey("exam_goals") || oldExam?.exam_goals) {
+    // Use authenticated ownership and existing database values for provenance;
+    // clients cannot forge the original goal or set a recorded exam back to planned.
+    const [previous, previousModules] = await Promise.all([
+      oldExam ? db.from("score_tracker_scores").select("subject,actual_score,raw_score,rank_position,class_rank_position,year_position_percent,class_position_percent,target_score,max_score").eq("exam_id",id).eq("user_id",uid) : Promise.resolve({data:[],error:null}),
+      oldExam ? db.from("score_tracker_exam_modules").select("module_id,ranks").eq("exam_id",id).eq("user_id",uid) : Promise.resolve({data:[],error:null}),
+    ]);
+    const checked = checkedModules;
+    if (oldExam) {
+      if (previous.error) throw previous.error;
+      oldExam.scores = Object.fromEntries((previous.data||[]).map((x:any)=>[x.subject,{actual:x.actual_score,raw:x.raw_score,rank:x.rank_position,classRank:x.class_rank_position,yearPositionPercent:x.year_position_percent,classPositionPercent:x.class_position_percent,target:x.target_score,max:x.max_score}]));
+      if (previousModules.error) throw previousModules.error;
+      oldExam.moduleRanks=Object.fromEntries((previousModules.data||[]).map((x:any)=>[x.module_id,x.ranks||{}]));
+    }
+    if (checked.error) throw checked.error;
+    const allowedIds = (checked.data||[]).map((x:any)=>String(x.id));
+    const normalized = {...values,city_rank:hasKey("city_rank")?cityR:oldExam?.city_rank,district_rank:hasKey("district_rank")?distR:oldExam?.district_rank,moduleIds:allowedIds,moduleRanks:Object.fromEntries(Object.entries(exam.moduleRanks||{}).filter(([k])=>allowedIds.includes(k)).map(([k,v])=>[k,moduleRanksClean(v)])),scores:Object.fromEntries(rows.map((x:any)=>[x.subject,{target:x.target_score,max:x.max_score,actual:x.actual_score,raw:x.raw_score,rank:x.rank_position,classRank:x.class_rank_position,yearPositionPercent:x.year_position_percent,classPositionPercent:x.class_position_percent}]))};
+    try {
+      const supplied = hasKey("exam_goals") ? exam.exam_goals : oldExam.exam_goals;
+      if (!supplied || typeof supplied !== "object" || Array.isArray(supplied) || !supplied.items || typeof supplied.items!=="object" || Array.isArray(supplied.items)) throw Error("考试目标格式不正确");
+      const items: any = {};
+      for (const [key,value] of Object.entries(supplied.items||{}) as [string,any][]) {
+        if (!hasKey("exam_goals") && ((key.startsWith("s:")&&!normalized.scores[key.slice(2)])||(key.startsWith("m:")&&!normalized.moduleIds.includes(key.slice(2))))) continue;
+        items[key]={...value};
+      }
+      // A planned score keeps its original full-mark basis; the legacy column
+      // stores the equivalent score on the actual paper's scale.
+      for (const row of rows) {
+        const key="s:"+row.subject, g=items[key], prior=oldExam?.scores?.[row.subject];
+        if (row.target_score!==null) {
+          if(g && examGoals.num(g.score)!==null && examGoals.num(g.max)>0) {
+            const projected=Math.round(Number(g.score)/Number(g.max)*row.max_score*100)/100;
+            if(hasKey("exam_goals")) {
+              if(Math.abs(projected-row.target_score)>0.011) throw Error(row.subject+"的目标分与满分不一致，请核对");
+            } else if (Math.abs(projected-row.target_score)>0.011 || Number(prior?.target)!==Number(row.target_score)) {
+              items[key]={...g,score:row.target_score,max:row.max_score};
+            }
+          } else items[key]={...g,score:row.target_score,max:row.max_score};
+        } else if(g) { delete g.score; delete g.max; }
+      }
+      const meta=examGoals.evolve(oldExam,normalized,{items,planned:supplied.planned===true||oldExam?.exam_goals?.planned===true},now);
+      values.exam_goals=meta;
+      if (meta && new TextEncoder().encode(JSON.stringify(meta)).length > 60000) throw Error("考试目标记录过大");
+      if(meta?.planned) values.is_hidden=true;
+      else if(oldExam?.exam_goals?.planned&&examGoals.actual(normalized)) values.is_hidden=false;
+    } catch(e) { return {error:e instanceof Error?e.message:"考试目标格式不正确",status:400}; }
+  }
+  if (id) {
     const r = await db.from("score_tracker_exams").update(values).eq("id", id).eq("user_id", uid);
     if (r.error) throw r.error;
   } else {
@@ -595,11 +693,8 @@ async function saveExam(uid: string, exam: any) {
   }
   const md = await db.from("score_tracker_exam_modules").delete().eq("exam_id", id).eq("user_id", uid);
   if (md.error) throw md.error;
-  const rawModuleIds = Array.isArray(exam?.moduleIds)
-    ? [...new Set(exam.moduleIds.map((x: any) => String(x ?? "")).filter(Boolean))].slice(0, 12)
-    : [];
   if (rawModuleIds.length) {
-    const owned = await db.from("score_tracker_modules").select("id").eq("user_id", uid).in("id", rawModuleIds);
+    const owned = checkedModules;
     if (owned.error) throw owned.error;
     const valid = (owned.data ?? []).map((x: any) => x.id);
     if (valid.length) {
@@ -613,7 +708,7 @@ async function saveExam(uid: string, exam: any) {
       if (mi.error) throw mi.error;
     }
   }
-  return { ok: true, id, created };
+  return { ok: true, id, created, planned: values.exam_goals?.planned === true };
 }
 
 async function changePassword(uid: string, rawPw: unknown) {
@@ -794,6 +889,7 @@ Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return out({ error: "Method not allowed" }, 405);
   try {
     const body = await req.json().catch(() => ({}));
+    if(body.action==='achievement_release_status'){const r=await db.rpc('score_tracker_achievement_live_stats');const enabled=(Deno.env.get('SCORE_TRACKER_ACHIEVEMENTS_V2_ENABLED')??'true')==='true';const ready=!r.error&&r.data?.ready===true&&Number(r.data?.total)>0&&enabled;return out({achievement_release:2,ready,enabled},ready?200:503);}
     if(body.action==='release_capabilities'){const c=await aiReleaseCapabilities(db);return out(c,c.migration_ready?200:503);}
     if (String(body.action ?? "") === "login_v2") {
       const r = await loginV2(body);
@@ -802,15 +898,20 @@ Deno.serve(async (req: Request) => {
     const user = await auth(String(body.token ?? ""));
     if (!user) return out({ error: "登录已失效，请重新登录", code: "UNAUTHORIZED" }, 401);
     const action = String(body.action ?? "");
+    if(['achievement_overview','achievement_refresh','achievement_ack','achievement_favorites','achievement_admin_grant'].includes(action)){
+      try{return out(await achievements(db,user.id,body));}
+      catch(e){console.error('achievement_service_failed', (e as any)?.code||'internal');return out({error:'成就服务暂不可用',code:'achievement_unavailable'},503);}
+    }
     if(action==='account_status'){
       const r=await db.rpc('score_tracker_ai_account',{p_user:user.id});if(r.error)return out({error:'成长与AI额度服务暂不可用',code:'account_benefits_unavailable'},503);return out({account:r.data});
     }
     if(action==='account_usage'){
       const r=await db.from('score_tracker_ai_tasks').select('id,feature,status,charged_credits,created_at,finished_at').eq('user_id',user.id).order('created_at',{ascending:false}).limit(20);if(r.error)throw r.error;return out({usage:r.data||[]});
     }
+    if (action === "reference_scores_capability") return out({ reference_scores_version: 1, cutoff_scores_version: 1 });
     if (action === "get_exam_reflection" || action === "save_exam_reflection") {
       const result = await examReflection(db, user.id, body);
-      if(action==='save_exam_reflection'&&result.status<400)await refreshGrowth(user.id);
+      if(action==='save_exam_reflection'&&result.status<400){await refreshGrowth(user.id);}
       return out(result.data, result.status);
     }
     if (action === "save_participant_defaults") {
@@ -825,7 +926,7 @@ Deno.serve(async (req: Request) => {
       const r = await submitFeatureVote(user.id, body.optionIds, body.customRequest);
       return r.error ? out({ error: r.error }, r.status ?? 400) : out(r);
     }
-    if (action === "list_exams" || action === "bootstrap") return out(await list(user));
+    if (action === "list_exams" || action === "bootstrap") return out(await list(user, body.exam_goal_version === 1));
     if (action === "save_classification") {
       const r = await saveClass(user.id, body.classification);
       return r.error ? out({ error: r.error }, r.status) : out(r);
@@ -843,16 +944,31 @@ Deno.serve(async (req: Request) => {
       try { defaults = body.participantDefaults ? participantPatch(body.participantDefaults) : {}; }
       catch (e) { return out({ error: e instanceof Error ? e.message : "默认人数格式不正确" }, 400); }
       const r = await saveExam(user.id, body.exam ?? {});
-      if(!r.error&&body.quick_entry===true){const growth=await db.rpc('score_tracker_growth_observe',{p_user:user.id,p_event:'quick_entry_saved',p_metadata:{exam_id:r.id},p_at:new Date().toISOString()});if(growth.error)console.error('quick_growth_failed',growth.error.code);}
-      if(!r.error)await refreshGrowth(user.id);
-      if (!r.error && r.created && Object.keys(defaults).length) {
-        try { return out({ ...r, participantDefaults: await saveParticipantDefaults(user.id, defaults, true) }); }
-        catch (e) {
+      if(!r.error&&!r.planned&&body.quick_entry===true){const growth=await db.rpc('score_tracker_growth_observe',{p_user:user.id,p_event:'quick_entry_saved',p_metadata:{exam_id:r.id},p_at:new Date().toISOString()});if(growth.error)console.error('quick_growth_failed',growth.error.code);}
+      if (r.error) return out({ error: r.error }, r.status);
+      // A successful write must remain successful even if an optional read fails.
+      const wantsSnapshot = body.return_exam_snapshot === 1 && body.exam_goal_version === 1;
+      const growth = !r.planned ? refreshGrowth(user.id) : Promise.resolve();
+      if (!wantsSnapshot) await growth;
+      let response: any = r;
+      let snapshotUser = user;
+      if (r.created && Object.keys(defaults).length) {
+        try {
+          const participantDefaults = await saveParticipantDefaults(user.id, defaults, true);
+          response = { ...r, participantDefaults };
+          snapshotUser = { ...user, participant_defaults: participantDefaults };
+        } catch (e) {
           console.error("participant_defaults_remember_failed", e);
-          return out({ ...r, participantDefaultsWarning: "考试已保存，默认人数暂未记住，可在科目设置中保存。" });
+          response = { ...r, participantDefaultsWarning: "考试已保存，默认人数暂未记住，可在科目设置中保存。" };
         }
       }
-      return r.error ? out({ error: r.error }, r.status) : out(r);
+      // Opt-in only: existing clients retain the original response contract.
+      if (wantsSnapshot && !response.participantDefaultsWarning) {
+        try { response = { ...response, examSnapshot: await list(snapshotUser, true) }; }
+        catch (_) { console.error("save_exam_snapshot_failed"); }
+      }
+      await growth;
+      return out(response);
     }
     if (action === "change_password") {
       const r = await changePassword(user.id, body.newPassword);
@@ -861,7 +977,7 @@ Deno.serve(async (req: Request) => {
     if (action === "get_goal") return out(await getGoal(user.id));
     if (action === "save_goal") {
       const r = await saveGoal(user.id, body.goal ?? {});
-      if(!r.error)await refreshGrowth(user.id);
+      if(!r.error){await refreshGrowth(user.id);}
       return r.error ? out({ error: r.error }, r.status) : out(r);
     }
     if (action === "toggle_exam_hidden") {
@@ -876,6 +992,7 @@ Deno.serve(async (req: Request) => {
         .maybeSingle();
       if (r.error) throw r.error;
       if (!r.data) return out({ error: "没有找到这次考试" }, 404);
+
       return out({ ok: true, examId: id, is_hidden: !!r.data.is_hidden });
     }
     if (action === "delete_exam") {
@@ -883,6 +1000,7 @@ Deno.serve(async (req: Request) => {
       if (!id) return out({ error: "缺少考试编号" }, 400);
       const r = await db.from("score_tracker_exams").delete().eq("id", id).eq("user_id", user.id);
       if (r.error) throw r.error;
+
       return out({ ok: true });
     }
     return out({ error: "Unknown action" }, 400);

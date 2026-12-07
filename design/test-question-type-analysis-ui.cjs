@@ -18,7 +18,7 @@ set('category','高二');assert(d.querySelector('.qta-pagination').textContent.i
 d.querySelector('[data-qta-window]').click();assert(d.querySelector('.qta-pagination').textContent.includes('1–6'));assert(d.querySelector('.qta-history').textContent.includes('百分制随堂测验'));
 const selected=d.querySelector('[data-qta-filter=selected]').value;
 d.querySelector('[data-qta-exam]').click();await tick();assert(d.querySelector('.ed-page'));assert.equal(d.querySelector('[data-ed=back]').textContent,'← 返回题型分析');
-d.querySelector('[data-ed=edit]').click();await tick();let modal=w.state.modal;assert(modal.querySelector('.qt-editor'));const pos=modal.querySelector('[data-qt-field=position]');pos.value='整组';pos.dispatchEvent(new w.Event('input',{bubbles:true}));
+d.querySelector('[data-ed=edit]').click();await tick();let modal=w.state.modal;assert(modal.querySelector('.qt-editor'));const english=Array.from(modal.querySelectorAll('.exam-subject-card-v10')).find(c=>c.querySelector('.exam-subject-name-v10').value==='英语');assert(english);const pos=english.querySelector('[data-qt-field=position]');pos.value='整组';pos.dispatchEvent(new w.Event('input',{bubbles:true}));
 const id=w.state.allExams[0].id;await w.saveExam(id,modal);await tick();assert(calls.some(c=>c.action==='save_exam'&&c.exam.question_type_scores.英语[0].position==='整组'));
 d.querySelector('[data-ed=back]').click();await tick();assert(d.querySelector('.qta-page'));assert.equal(d.querySelector('[data-qta-filter=selected]').value,selected);assert.equal(d.querySelector('[data-qta-filter=group]').value,'position');
 d.querySelector('[data-analysis-tab=stats]').click();await tick();assert(d.querySelector('.sv31-page'));assert(d.querySelector('#dsbRoot'));assert.equal(d.querySelectorAll('.ph-tabs').length,1);

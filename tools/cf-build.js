@@ -6,10 +6,18 @@ const path = require("path");
 
 const ROOT = path.resolve(__dirname, "..");
 // A production wallet UI must not ship against old, unmetered Edge functions.
-if(process.env.CF_PAGES_BRANCH==='main')require('node:child_process').execFileSync(process.execPath,[path.join(ROOT,'tools/check-ai-release-backend.mjs')],{cwd:ROOT,stdio:'inherit'});
 const OUT = path.join(ROOT, "deploy");
+if(process.env.CF_PAGES_BRANCH==='main'){for(const check of ['check-ai-release-backend.mjs','check-achievement-release-backend.mjs'])require('node:child_process').execFileSync(process.execPath,[path.join(ROOT,'tools',check)],{cwd:ROOT,stdio:'inherit'});}
 const FILES = [
+  "first-run-setup.css",
+  "first-run-setup.js",
+  "setup-preferences-guide.js",
   "index.html",
+  "achievement-ui.js",
+  "achievement-ui.css",
+  "achievement-app.js",
+  "centenary-release.js",
+  "supabase/functions/_shared/achievement-catalog.js",
   "styles.css",
   "appearance-studio.css",
   "appearance-studio.js",
@@ -27,6 +35,7 @@ const FILES = [
   "app-bundle.js",
   "public-assets.js",
   "notice-media.js",
+  "notice-layout.js",
   "notice-embed.js",
   "community-qr-20261024.jpg",
   "vision-image-prep.js",
@@ -35,6 +44,15 @@ const FILES = [
   "app-v36.js",
   "app-v37.js",
   "app-v38.js",
+  "exam-record-sort.js",
+  "page-display.js",
+  "analysis-navigation.js",
+  "analysis-density.js",
+  "supabase/functions/_shared/exam-goals.js",
+  "exam-goal-lifecycle.js",
+  "exam-entry-compact.js",
+  "exam-goal-review.js",
+  "page-display-goals.css",
   "study-planner-promo.webp",
   "robots.txt",
   "_headers",
@@ -52,7 +70,7 @@ fs.mkdirSync(OUT, { recursive: true });
 fs.mkdirSync(path.join(OUT, "functions"), { recursive: true });
 fs.mkdirSync(path.join(OUT, "api"), { recursive: true });
 
-for (const f of FILES) fs.copyFileSync(path.join(ROOT, f), path.join(OUT, f));
+for (const f of FILES) { fs.mkdirSync(path.dirname(path.join(OUT,f)),{recursive:true}); fs.copyFileSync(path.join(ROOT,f),path.join(OUT,f)); }
 if (fs.existsSync(path.join(ROOT, 'vendor'))) fs.cpSync(path.join(ROOT, 'vendor'), path.join(OUT, 'vendor'), { recursive: true });
 if (fs.existsSync(path.join(ROOT, 'assets'))) fs.cpSync(path.join(ROOT, 'assets'), path.join(OUT, 'assets'), { recursive: true });
 if (fs.existsSync(path.join(ROOT, 'appearance-qa'))) fs.cpSync(path.join(ROOT, 'appearance-qa'), path.join(OUT, 'appearance-qa'), { recursive: true });

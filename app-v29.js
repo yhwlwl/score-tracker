@@ -145,9 +145,7 @@
     '.module-delete-v18{background:var(--chip-bg,#fff)}',
     '.module-subject-v18{background:var(--chip-bg,#fff);color:var(--muted)}',
     /* ---- 图例可点击的可见暗示 ---- */
-    '.legend:not(.sv31-nopalette) span::after,.overview-legend:not(.sv31-nopalette) .overview-pill::after,.rank-legend-v7:not(.sv31-nopalette) span::after{content:"🎨";font-size:9px;margin-left:4px;opacity:.45;transition:opacity .15s ease}',
-    '.legend span:hover::after,.overview-legend .overview-pill:hover::after,.rank-legend-v7 span:hover::after{opacity:1}',
-    '.lg-custom-v29::after{content:"✎";font-size:9px;color:var(--muted);margin-left:2px;opacity:.95}'
+    '.lg-custom-v29{font-weight:600}'
   ].join('\n');
 
   function injectStylesV29(){
@@ -381,6 +379,7 @@
   /* 显示/隐藏状态(只从取色框的勾选改,不在点击图例时直接切换,避免误触) */
   var LS_HIDE_V29='st_legend_hidden_v31';
   var HIDDEN_V29=(function(){try{return JSON.parse(localStorage.getItem(LS_HIDE_V29)||'{}')||{};}catch(e){return{};}})();
+  function isHiddenV29(label){return HIDDEN_V29[label]===true||(!Object.prototype.hasOwnProperty.call(HIDDEN_V29,label)&&/^(班级|年级)最高分$/.test(label));}
   function saveHiddenV29(){try{localStorage.setItem(LS_HIDE_V29,JSON.stringify(HIDDEN_V29));}catch(e){}}
 
   /* 把一个图表 SVG 的子元素按「path + 其后相邻的 circle」分组，组序与图例序一致 */
@@ -438,12 +437,15 @@
       if(!lg)return;
       if(lg.classList&&lg.classList.contains('sv31-nopalette'))return; /* 固定语义图例(矩阵圆点):不换色不显隐 */
       var groups=groupSvgSeriesV29(svg);
-      var items=Array.prototype.filter.call(lg.children,function(n){return String(n.tagName||'').toUpperCase()==='SPAN';});
+      var items=Array.prototype.filter.call(lg.children,function(n){return String(n.tagName||'').toUpperCase()==='SPAN'&&!!n.querySelector('i');});
+      lg.toggleAttribute('data-lg-adjustable-v29',items.length>0);
       items.forEach(function(item,idx){
         var label=(item.textContent||'').replace('✎','').replace('🎨','').trim();
         item.title='点击更换颜色 / 显示';
         var c=CUSTOM_V29[label];
-        var i=item.querySelector('i');
+        var i=item.querySelector('i'),series=groups[idx];
+        item.classList.toggle('lg-line-v29',!!series);
+        item.classList.toggle('lg-dashed-v29',!!(series&&series.line.getAttribute('stroke-dasharray')&&series.line.getAttribute('stroke-dasharray')!=='none'));
         if(c){
           item.classList.add('lg-custom-v29');
           if(i){
@@ -466,7 +468,7 @@
           }
         }
         /* 显示/隐藏:只由取色框「在图表中显示这条线」勾选驱动 */
-        var hid=HIDDEN_V29[label]===true;
+        var hid=isHiddenV29(label);
         item.classList.toggle('lg-hide-v29',hid);
         var g3=groups[idx];
         if(g3){
@@ -528,7 +530,7 @@
     popElV29.dataset.subjectV29=label;
     popElV29.querySelector('b').textContent='「'+label+'」的颜色';
     var sb=popElV29.querySelector('.pk-show-v29 input');
-    if(sb)sb.checked=!(HIDDEN_V29[label]===true);
+    if(sb)sb.checked=!isHiddenV29(label);
     var cur=CUSTOM_V29[label]||'#5d72e8';
     popElV29.querySelector('input[type=color]').value=cur.length===7?cur:'#5d72e8';
     popElV29.querySelectorAll('.pk-swatches-v29 button').forEach(function(b){
@@ -549,7 +551,7 @@
     bindPickerV29.done=true;
     document.addEventListener('click',function(e){
       var hit=e.target.closest('.legend:not(.sv31-nopalette) > *,.overview-legend:not(.sv31-nopalette) > *,.rank-legend-v7:not(.sv31-nopalette) > *');
-      if(!hit)return;
+      if(!hit||!hit.querySelector('i'))return;
       var label=(hit.textContent||'').replace('✎','').trim();
       if(label)openPickerV29(hit,label);
     });

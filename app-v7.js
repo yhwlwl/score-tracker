@@ -56,6 +56,15 @@ state.trendMetric = state.trendMetric || 'score';
 })();
 
 async function dataApiV7(action, payload = {}) {
+  // Private in-memory handoff from a successful save; never serialize it.
+  if (action === 'list_exams' && payload._savedExamSnapshot) {
+    const { _savedExamSnapshot: snapshot, ...rest } = payload;
+    payload = rest;
+    if (state.token && snapshot.owner === state.token && snapshot.data?.user?.id && snapshot.data.user.id === state.user?.id &&
+        snapshot.data.examGoalVersion === 1 && Array.isArray(snapshot.data.exams) &&
+        Array.isArray(snapshot.data.subjects) && Array.isArray(snapshot.data.modules) &&
+        snapshot.data.exams.some(e => e.id === snapshot.examId)) return snapshot.data;
+  }
   const res = await fetch(DATA_API_V7, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -91,8 +100,10 @@ function applySubjectConfigsV7(configs) {
     }))
     .filter((item) => item.name && Number.isFinite(item.defaultMax) && item.defaultMax > 0);
   if (!clean.length) return;
-  state.subjectConfigs = clean;
-  SUBJECTS.splice(0, SUBJECTS.length, ...clean.map((item) => item.name));
+  const ordered = (typeof sortSubjectNamesV3 === 'function' ? sortSubjectNamesV3(clean) : clean)
+    .map((item, index) => ({ ...item, sortOrder: index + 1 }));
+  state.subjectConfigs = ordered;
+  SUBJECTS.splice(0, SUBJECTS.length, ...ordered.map((item) => item.name));
   clean.forEach((item) => {
     SUBJECT_MAX[item.name] = item.defaultMax;
     SUBJECT_SHORT[item.name] = subjectShortV7(item.name);

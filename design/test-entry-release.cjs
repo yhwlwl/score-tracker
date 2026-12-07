@@ -25,7 +25,7 @@ const {backendHarness}=require('./vision-harness.cjs');
  await call({action:'resume',request_id:rid},403);assert.equal(h.upstream.length,n);
  console.log('PASS: entry-only handler, zero-score preservation, idempotency, manual confirmation/type sync, old-analysis resume blocked, billing hooks.');
  const v=backendHarness();let response=await v.call({action:'readiness'});assert.equal(response.status,200);assert.equal(v.upstream.length,0);
- response=await v.call({action:'recognize',request_id:crypto.randomUUID(),images:['data:image/png;base64,AAAA']});let data=await response.json();assert.equal(response.status,200,JSON.stringify(data));assert.equal(data.quota.unit,'credits');assert.equal(data.credits_charged,13);assert.equal(data.subjects[0].finalScore,128);
+ response=await v.call({action:'recognize',credit_protocol:1,request_id:crypto.randomUUID(),images:['data:image/png;base64,AAAA']});let data=await response.json();assert.equal(response.status,200,JSON.stringify(data));assert.equal(data.quota.unit,'credits');assert.equal(data.credits_charged,13);assert.equal(data.subjects[0].finalScore,128);
  console.log('PASS: grade recognition remains usable with the new wallet; readiness sends no model request.');
  // The shared boundary must never send an unreserved request.
  const scope={fetch:async()=>{throw Error('unreserved fetch')},Response,console};vm.createContext(scope);

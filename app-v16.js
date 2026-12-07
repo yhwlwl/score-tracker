@@ -22,9 +22,11 @@ state.rankScopeV16 = state.rankScopeV16 || 'year';
     .subject-rank-row-v16 input{width:100%;min-width:0;border:1px solid var(--line);border-radius:10px;padding:8px 7px;background:#fff;outline:none;font-size:12px}
     .rank-compat-v16{font-size:11px;line-height:1.6;color:var(--muted);margin-top:9px}
     .record-ranks-v16{display:inline-flex;gap:6px;flex-wrap:wrap}
+    .rank-scope-v16 select.region-select-v16{font-family:inherit;cursor:pointer;appearance:auto;min-width:0;text-align:center}
+    #content .chart-card .trend-top-v36 select.region-select-v16{padding:6px 1px 6px 3px;min-width:0;flex:1 1 0;max-width:100%;text-overflow:clip}
     @media(max-width:620px){
       .rank-scope-v16{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
-      .rank-scope-v16 .label{grid-column:1/-1}.rank-scope-v16 .metric-btn-v7{width:100%}
+      .rank-scope-v16.has-city-v16{grid-template-columns:repeat(4,minmax(0,1fr))}.rank-scope-v16 .label{grid-column:1/-1}.rank-scope-v16 .metric-btn-v7{width:100%}
       .rank-view-v16{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
       .rank-view-v16 .label{grid-column:1/-1}.rank-view-v16 .metric-btn-v7{width:100%}
       .total-ranks-v16{grid-template-columns:1fr}
@@ -34,10 +36,54 @@ state.rankScopeV16 = state.rankScopeV16 || 'year';
   document.head.appendChild(style);
 })();
 
-function rankScopeLabelV16(scope){ return scope === 'class' ? '班排' : '年排'; }
-function rankScopeLongLabelV16(scope){ return scope === 'class' ? '班级排名' : '年级排名'; }
+// City/district ranks are total-only. Keep the city trend selection separate from the
+// shared year/class scope used by radar, record cards and other analysis.
+function isRegionScopeV16(scope){return scope==='city'||scope==='district';}
+function regionRankInfoV16(exam,subject,scope){
+  var empty={rank:null,participants:null,performance:null,positionPercent:null,directPercent:false};
+  if(!exam||subject!=='总分'||!isRegionScopeV16(scope))return empty;
+  var row=typeof window.ScoreRecordCityRanksV33==='function'?window.ScoreRecordCityRanksV33(exam):{cityRank:exam.cityRank??exam.city_rank,cityParticipants:exam.cityParticipants??exam.city_participants,districtRank:exam.districtRank??exam.district_rank,districtParticipants:exam.districtParticipants??exam.district_participants};
+  function positive(v){var n=num(v);return Number.isInteger(n)&&n>0?n:null;}
+  var rank=positive(row[scope+'Rank']),participants=positive(row[scope+'Participants']);
+  return {...empty,rank:rank,participants:participants,performance:rankPerformanceV7(rank,participants)};
+}
+function availableRegionsV16(){
+  var exams=(state.allExams||[]).concat(state.exams||[]);
+  return ['city','district'].filter(function(scope){return exams.some(function(e){return !e.is_hidden&&regionRankInfoV16(e,'总分',scope).rank!==null;});});
+}
+function regionPreferenceKeyV16(){return 'st_trend_region_v16_'+(state.user&&(state.user.id||state.user.username)||'anon');}
+function preferredRegionV16(available){
+  var saved;try{saved=localStorage.getItem(regionPreferenceKeyV16());}catch(e){}
+  return available.includes(state.regionTrendV16)?state.regionTrendV16:available.includes(saved)?saved:available[0];
+}
+function selectRegionV16(scope){
+  if(!availableRegionsV16().includes(scope))return;
+  if(!regionTrendActiveV16())state.trendMetric='rank_raw';
+  state.regionTrendV16=scope;
+  try{localStorage.setItem(regionPreferenceKeyV16(),scope);}catch(e){}
+}
+function regionTrendActiveV16(){return isRegionScopeV16(state.regionTrendV16)&&(state.trendMetric==='rank'||state.trendMetric==='rank_raw');}
+function withRegionTrendV16(fn){
+  if(!regionTrendActiveV16())return fn();
+  var scope=state.rankScopeV16,subject=state.subject;
+  state.rankScopeV16=state.regionTrendV16;state.subject='总分';
+  try{return fn();}finally{state.rankScopeV16=scope;state.subject=subject;}
+}
+function rankScopeLabelV16(scope){return scope==='district'?'区排':scope==='city'?'市排':scope==='class'?'班排':'年排';}
+function rankScopeLongLabelV16(scope){return scope==='district'?'区级排名':scope==='city'?'市级排名':scope==='class'?'班级排名':'年级排名';}
+function regionControlV16(available,isRank,scope){
+  if(!available.length)return '';
+  var chosen=preferredRegionV16(available),label=rankScopeLabelV16(chosen),active=isRank&&isRegionScopeV16(scope);
+  if(available.length===1)return '<button type="button" class="metric-btn-v7 '+(active?'active':'')+'" data-trend-scope-v16="'+chosen+'">'+label+'</button>';
+  // Native select keeps a single slot; an inactive placeholder allows choosing
+  // the remembered region even when the other trend type is currently active.
+  return '<select class="metric-btn-v7 region-select-v16 '+(active?'active':'')+'" aria-label="市排或区排" data-trend-region-v16>'+
+    (active?'':'<option value="" selected disabled>'+label+'</option>')+
+    available.map(function(v){return '<option value="'+v+'"'+(active&&scope===v?' selected':'')+'>'+rankScopeLabelV16(v)+'</option>';}).join('')+'</select>';
+}
 function rankInfoByScopeV16(exam, subject, scope){
   if (!exam) return { rank:null, participants:null, performance:null };
+  if(isRegionScopeV16(scope))return regionRankInfoV16(exam,subject,scope);
   var isClass = scope === 'class';
   if (subject === '总分') {
     var rank = num(isClass ? exam.total_class_rank : exam.total_rank);
@@ -56,8 +102,9 @@ rawRankValueV11 = function rawRankValueV16(exam,subject){ return rankInfoByScope
 
 var rawRankChartBeforeV16 = rawRankChartHtmlV11;
 rawRankChartHtmlV11 = function rawRankChartHtmlV16(){
-  var html=rawRankChartBeforeV16();
-  var label=rankScopeLongLabelV16(state.rankScopeV16);
+  var html=withRegionTrendV16(rawRankChartBeforeV16);
+  var label=rankScopeLongLabelV16(regionTrendActiveV16()?state.regionTrendV16:state.rankScopeV16);
+  if(regionTrendActiveV16())html=html.replace('总览叠加时，最好保证各科使用相同的排名口径和相近的参考人数。','');
   return html
     .replace(/原始名次模式/g, label+'模式')
     .replace(/原始名次/g, label)
@@ -67,8 +114,8 @@ rawRankChartHtmlV11 = function rawRankChartHtmlV16(){
 
 var rankChartBeforeV16 = rankChartHtmlV7;
 rankChartHtmlV7 = function rankChartHtmlV16(){
-  var html=rankChartBeforeV16();
-  var label=rankScopeLongLabelV16(state.rankScopeV16);
+  var html=withRegionTrendV16(rankChartBeforeV16);
+  var label=rankScopeLongLabelV16(regionTrendActiveV16()?state.regionTrendV16:state.rankScopeV16);
   return html
     .replace(/排名趋势分析/g, label+'百分位趋势分析')
     .replace(/这个科目还没有排名数据/g, '这个科目还没有'+label+'数据')
@@ -77,11 +124,16 @@ rankChartHtmlV7 = function rankChartHtmlV16(){
 
 var homeHtmlBeforeV16 = homeHtml;
 homeHtml = function homeHtmlV16(){
+  var available=availableRegionsV16();
+  if(regionTrendActiveV16()&&!available.includes(state.regionTrendV16)){
+    state.regionTrendV16=preferredRegionV16(available)||null;
+    if(!state.regionTrendV16)state.trendMetric='score';
+  }
   var html=homeHtmlBeforeV16();
   var isRank=state.trendMetric==='rank_raw'||state.trendMetric==='rank';
-  var scope=state.rankScopeV16;
+  var scope=regionTrendActiveV16()?state.regionTrendV16:state.rankScopeV16;
   var scopeLabel=rankScopeLabelV16(scope);
-  var toggle=`<div class="trend-metric-toggle-v7 rank-scope-v16"><span class="label">趋势类型</span><button class="metric-btn-v7 ${!isRank&&state.trendMetric==='score'?'active':''}" data-trend-scope-v16="score">成绩</button><button class="metric-btn-v7 ${isRank&&scope==='year'?'active':''}" data-trend-scope-v16="year">年排</button><button class="metric-btn-v7 ${isRank&&scope==='class'?'active':''}" data-trend-scope-v16="class">班排</button></div>${isRank?`<div class="rank-view-v16"><span class="label">查看</span><button class="metric-btn-v7 ${state.trendMetric==='rank_raw'?'active':''}" data-trend-metric="rank_raw">名次</button><button class="metric-btn-v7 ${state.trendMetric==='rank'?'active':''}" data-trend-metric="rank">百分位</button></div>`:''}`;
+  var toggle=`<div class="trend-metric-toggle-v7 rank-scope-v16${available.length?' has-city-v16':''}"><span class="label">趋势类型</span><button class="metric-btn-v7 ${!isRank&&state.trendMetric==='score'?'active':''}" data-trend-scope-v16="score">成绩</button><button class="metric-btn-v7 ${isRank&&scope==='year'?'active':''}" data-trend-scope-v16="year">年排</button><button class="metric-btn-v7 ${isRank&&scope==='class'?'active':''}" data-trend-scope-v16="class">班排</button>${regionControlV16(available,isRank,scope)}</div>${isRank?`<div class="rank-view-v16"><span class="label">查看</span><button class="metric-btn-v7 ${state.trendMetric==='rank_raw'?'active':''}" data-trend-metric="rank_raw">名次</button><button class="metric-btn-v7 ${state.trendMetric==='rank'?'active':''}" data-trend-metric="rank">百分位</button></div>`:''}`;
   html=html.replace(/<div class="trend-metric-toggle-v7">[\s\S]*?<\/div>/,toggle);
   if(isRank){
     var title=state.trendMetric==='rank_raw'?scopeLabel+'趋势':scopeLabel+'百分位趋势';
@@ -93,6 +145,9 @@ homeHtml = function homeHtmlV16(){
       html=html.replace('用参考人数把名次转换成可比较的“排名表现”，避免考试难度和人数变化干扰判断',`${scopeLabel}结合对应参考人数换算成百分位，方便不同考试之间比较`);
       html=html.replace('总分与各科排名统一换算为排名表现；参考人数不同也能放在一起比较',`总分与各科${scopeLabel}统一换算成百分位；参考人数变化时也更可比`);
     }
+  }
+  if(regionTrendActiveV16()){
+    html=html.replace(/<h3 class="card-title">(?:市排|区排)(?:百分位)?趋势<\/h3>[\s\S]*?<p class="card-sub">[\s\S]*?<\/p>/,function(s){return s.replace(/<p class="card-sub">[\s\S]*?<\/p>/,'<p class="card-sub">总分'+scopeLabel+' · 越靠上排名越好</p>');});
   }
   return html;
 };
@@ -131,17 +186,33 @@ radarCardHtml = function radarCardHtmlV16(){
         ? '按原始得分率绘制，方便比较赋分前后的学科结构。'
         : '按得分率绘制；没有数据的科目会自动隐藏，6 科就显示六边形。';
   return `<div class="card radar-card"><div class="card-title-row"><div><h3 class="card-title">全部科目雷达图</h3><p class="card-sub">${sub}</p></div></div>
-    <div class="radar-toolbar"><div class="toggle-row"><span class="label">查看内容</span><button class="chip ${state.radarMode==='actual'?'active':''}" data-radar-mode="actual">最终分</button><button class="chip ${state.radarMode==='raw_score'?'active':''}" data-radar-mode="raw_score">原始分</button><button class="chip ${state.radarMode==='target'?'active':''}" data-radar-mode="target">目标</button><button class="chip ${isRank&&scope==='year'?'active':''}" data-radar-scope-v16="year">年排</button><button class="chip ${isRank&&scope==='class'?'active':''}" data-radar-scope-v16="class">班排</button></div>${isRank?`<div class="rank-view-v16"><span class="label">查看</span><button class="metric-btn-v7 ${state.radarMode==='rank_raw'?'active':''}" data-radar-mode="rank_raw">名次</button><button class="metric-btn-v7 ${state.radarMode==='rank'?'active':''}" data-radar-mode="rank">百分位</button></div>`:''}<div><div class="subtle-note">最多叠加 4 次考试，只显示所选考试共同拥有数据的科目；坐标会自动缩放。</div>${isRank?`<div class="rank-compat-v16">${scopeLabel}和${scopeLabel}人数都可按科目单独填写；科目人数留空时自动使用总${scopeLabel}人数。</div>`:''}<div class="multi-select" style="margin-top:8px">${available.length?available.map(function(exam){return `<button class="select-pill ${state.radarSelection.includes(exam.id)?'active':''}" data-radar-exam="${exam.id}">${escapeHtml(exam.name)} · ${fmtDate(exam.exam_date)}</button>`;}).join(''):`<span class="subtle-note">当前还没有可用于${isRank?scopeLabel+'雷达图':'雷达图'}的数据</span>`}</div></div></div>
+    <div class="radar-toolbar"><div class="toggle-row"><span class="label">查看内容</span><button class="chip ${state.radarMode==='actual'?'active':''}" data-radar-mode="actual">最终分</button><button class="chip ${state.radarMode==='raw_score'?'active':''}" data-radar-mode="raw_score">原始分</button><button class="chip ${state.radarMode==='target'?'active':''}" data-radar-mode="target">目标</button><button class="chip ${isRank&&scope==='year'?'active':''}" data-radar-scope-v16="year">年排</button><button class="chip ${isRank&&scope==='class'?'active':''}" data-radar-scope-v16="class">班排</button></div>${isRank?`<div class="rank-view-v16"><span class="label">查看</span><button class="metric-btn-v7 ${state.radarMode==='rank_raw'?'active':''}" data-radar-mode="rank_raw">名次</button><button class="metric-btn-v7 ${state.radarMode==='rank'?'active':''}" data-radar-mode="rank">百分位</button></div>`:''}<div><div class="subtle-note">最多叠加 5 次考试，只显示所选考试共同拥有数据的科目；坐标会自动缩放。</div>${isRank?`<div class="rank-compat-v16">${scopeLabel}和${scopeLabel}人数都可按科目单独填写；科目人数留空时自动使用总${scopeLabel}人数。</div>`:''}<div class="multi-select" style="margin-top:8px">${available.length?available.map(function(exam){return `<button class="select-pill ${state.radarSelection.includes(exam.id)?'active':''}" data-radar-exam="${exam.id}">${escapeHtml(exam.name)} · ${fmtDate(exam.exam_date)}</button>`;}).join(''):`<span class="subtle-note">当前还没有可用于${isRank?scopeLabel+'雷达图':'雷达图'}的数据</span>`}</div></div></div>
     <div class="radar-wrap" id="radarChart">${radarChartHtml(selected)}</div>${radarLegendHtml(selected)}${radarSummaryHtml(selected)}</div>`;
 };
 
+// Entry/display policy only; existing raw fields are retained for historical records.
+function finalOnlySubjectV62(name){return /^(语文|数学|英语)$/.test(String(name||'').trim());}
+function finalOnlyGroupV62(names){return Array.isArray(names)&&names.length>0&&names.every(finalOnlySubjectV62);}
+function finalOnlyExamV62(exam){return finalOnlyGroupV62(Object.keys(exam.scores||{}).filter(function(n){return !exam.scores[n].excludeFromTotal&&!((state.modulesV18||[]).some(function(m){return m.name===n;}));}));}
+function finalOnlyRowV62(row){
+  var next=Object.assign({},row);
+  if(num(next.actual)===null&&num(next.raw)!==null){next.actual=next.raw;next.max=next.rawMax??next.max;}
+  if(num(next.raw)===null)next.rawMax=next.max;
+  return next;
+}
+function sortScoreEntriesV16(scores){
+  var entries=Object.entries(scores||{});
+  if(typeof sortSubjectNamesV3!=='function')return entries;
+  var map=new Map(entries);
+  return sortSubjectNamesV3(entries.map(function(e){return e[0];})).map(function(k){return [k,map.get(k)];});
+}
 function seedRowsV16(exam){
-  if(exam) return Object.entries(exam.scores||{}).map(function(entry){
-    var name=entry[0],row=entry[1]||{};
+  if(exam) return sortScoreEntriesV16(exam.scores).map(function(entry){
+    var name=entry[0],row=entry[1]||{};if(finalOnlySubjectV62(name))row=finalOnlyRowV62(row);
     return {name:name,target:row.target??'',raw:row.raw??'',actual:row.actual??'',rawMax:row.rawMax??row.max??defaultMax(name),max:row.max??defaultMax(name),rank:row.rank??'',participants:row.participants??'',classRank:row.classRank??'',classParticipants:row.classParticipants??''};
   });
   var source=state.exams&&state.exams.length?state.exams[state.exams.length-1]:((state.unfilteredVisibleExamsV13||[]).length?state.unfilteredVisibleExamsV13[state.unfilteredVisibleExamsV13.length-1]:null);
-  if(source&&Object.keys(source.scores||{}).length) return Object.entries(source.scores).map(function(entry){
+  if(source&&Object.keys(source.scores||{}).length) return sortScoreEntriesV16(source.scores).map(function(entry){
     var name=entry[0],row=entry[1]||{};
     return {name:name,target:'',raw:'',actual:'',rawMax:row.rawMax??row.max??defaultMax(name),max:row.max??defaultMax(name),rank:'',participants:'',classRank:'',classParticipants:''};
   });
@@ -161,7 +232,7 @@ openExam = function openExamV16(exam=null){
   modal.className='modal-backdrop';
   modal.innerHTML=`<div class="modal"><div class="modal-head"><h3>${editing?'编辑考试':'记录一次考试'}</h3><button class="close-btn">×</button></div><div class="modal-body"><div class="form-grid"><div class="field"><label>考试名称</label><input id="examName" maxlength="60" value="${escapeHtml(exam?.name||'')}" placeholder="例如：期中考试"></div><div class="field"><label>考试日期</label><input id="examDate" type="date" value="${exam?.exam_date||today}"></div><div class="field"><label>${escapeHtml(categoryLabelV14())}</label><select id="gradeLevelV14" class="grade-select-v13"><option value="">未分类</option>${options.map(function(v){return `<option value="${escapeHtml(v)}" ${selected===v?'selected':''}>${escapeHtml(v)}</option>`;}).join('')}</select></div></div>
   <div class="section-head-v7"><div><h4>本次考试科目</h4><p>科目可自由增减；原始分和最终分可以使用不同满分。</p></div></div><div class="exam-subjects-v10" id="examSubjectsV16"></div><div class="exam-subject-toolbar-v10"><button class="secondary" id="addExamSubjectV16">＋ 添加科目 / 模块</button></div>
-  <div class="score-total-preview-v13"><div class="score-total-box-v13"><span>原始总分</span><b id="rawTotalV16">—</b></div><div class="score-total-box-v13"><span>赋分 / 最终总分</span><b id="finalTotalV16">—</b></div></div>
+  <div class="score-total-preview-v13"><div class="score-total-box-v13"><span>原始总分</span><b id="rawTotalV16">—</b></div><div class="score-total-box-v13"><span>最终总分</span><b id="finalTotalV16">—</b></div></div>
   <div class="section-head-v7"><div><h4>排名（可选）</h4><p>旧版“名次”已统一视为年排；班排是新增字段，不会改动已有数据。</p></div></div><div class="total-ranks-v16"><div class="rank-scope-card-v16"><b>年级排名</b><div class="rank-pair-v16"><div><label>名次</label><input id="totalRankV16" inputmode="numeric" pattern="[0-9]*" value="${exam?.total_rank??''}" placeholder="如 36"></div><div><label>年级人数</label><input id="totalParticipantsV16" inputmode="numeric" pattern="[0-9]*" value="${exam?.total_participants??''}" placeholder="如 620"></div></div></div><div class="rank-scope-card-v16"><b>班级排名</b><div class="rank-pair-v16"><div><label>名次</label><input id="totalClassRankV16" inputmode="numeric" pattern="[0-9]*" value="${exam?.total_class_rank??''}" placeholder="如 8"></div><div><label>班级人数</label><input id="totalClassParticipantsV16" inputmode="numeric" pattern="[0-9]*" value="${exam?.total_class_participants??''}" placeholder="如 45"></div></div></div></div>
   <div class="rank-compat-v16">各科的年级/班级人数可以留空，分别自动沿用上面的总年级人数 / 总班级人数。</div>
   <div class="visibility-box-v10"><div><b>图表显示</b><span>${exam?.is_hidden?'已隐藏，不参与图表。':'正常参与图表。'}</span></div><button class="secondary" id="toggleHiddenV16">${exam?.is_hidden?'恢复显示':'隐藏'}</button><input type="hidden" id="examHiddenV16" value="${exam?.is_hidden?'1':'0'}"></div>${editing?'<div class="modal-danger-row-v10"><button class="delete-exam-v10" id="deleteExamV16">删除这次考试</button></div>':''}<div class="modal-actions"><button class="secondary cancel-btn">取消</button><button class="primary save-btn">${editing?'保存修改':'保存考试'}</button></div></div></div>`;
@@ -183,7 +254,7 @@ openExam = function openExamV16(exam=null){
     rows.splice(0,rows.length,...next);
   }
   function totals(){sync();document.getElementById('rawTotalV16').textContent=formatScore(rawTotalFromRowsV13(rows));document.getElementById('finalTotalV16').textContent=formatScore(finalTotalFromRowsV13(rows));}
-  function card(row){return `<div class="exam-subject-card-v10"><div class="exam-subject-head-v10"><input class="exam-subject-name-v10" maxlength="40" value="${escapeHtml(row.name||'')}" placeholder="科目 / 模块"><button class="remove-exam-subject-v10" type="button">×</button></div><div class="score-compact-v14"><div class="mini-field-v10 target-box-v14"><label>目标</label><input class="target-v16" inputmode="decimal" value="${row.target??''}" placeholder="可留空"></div><div class="mini-field-v10 final-box-v14"><label>最终分（赋分后）<span class="score-entry-tip-v16">无赋分也填这里</span></label><div class="score-with-max-v14"><input class="actual-v16" inputmode="decimal" value="${row.actual??''}" placeholder="得分"><span>/</span><input class="max-v16" inputmode="decimal" value="${row.max??100}" placeholder="满分"></div></div><div class="mini-field-v10 raw-box-v14"><label>原始分</label><div class="score-with-max-v14"><input class="raw-v16" inputmode="decimal" value="${row.raw??''}" placeholder="得分"><span>/</span><input class="rawmax-v16" inputmode="decimal" value="${row.rawMax??row.max??100}" placeholder="满分"></div></div></div><div class="subject-ranks-v16"><div class="subject-rank-row-v16"><span>年排</span><input class="year-rank-v16" inputmode="numeric" pattern="[0-9]*" value="${row.rank??''}" placeholder="名次"><input class="year-participants-v16" inputmode="numeric" pattern="[0-9]*" value="${row.participants??''}" placeholder="年级人数"></div><div class="subject-rank-row-v16"><span>班排</span><input class="class-rank-v16" inputmode="numeric" pattern="[0-9]*" value="${row.classRank??''}" placeholder="名次"><input class="class-participants-v16" inputmode="numeric" pattern="[0-9]*" value="${row.classParticipants??''}" placeholder="班级人数"></div></div></div>`;}
+  function card(row){return `<div class="exam-subject-card-v10" data-final-only-v62="${finalOnlySubjectV62(row.name)?'1':'0'}"><div class="exam-subject-head-v10"><input class="exam-subject-name-v10" maxlength="40" value="${escapeHtml(row.name||'')}" placeholder="科目 / 模块"><button class="remove-exam-subject-v10" type="button">×</button></div><div class="score-compact-v14"><div class="mini-field-v10 target-box-v14"><label>目标</label><input class="target-v16" inputmode="decimal" value="${row.target??''}" placeholder="可留空"></div><div class="mini-field-v10 final-box-v14"><label>最终分<span class="graded-label-v62">（赋分后）</span><span class="score-entry-tip-v16">无赋分也填这里</span></label><div class="score-with-max-v14"><input class="actual-v16" inputmode="decimal" value="${row.actual??''}" placeholder="得分"><span>/</span><input class="max-v16" inputmode="decimal" value="${row.max??100}" placeholder="满分"></div></div><div class="mini-field-v10 raw-box-v14"><label>原始分</label><div class="score-with-max-v14"><input class="raw-v16" inputmode="decimal" value="${row.raw??''}" placeholder="得分"><span>/</span><input class="rawmax-v16" inputmode="decimal" value="${row.rawMax??row.max??100}" placeholder="满分"></div></div></div><div class="subject-ranks-v16"><div class="subject-rank-row-v16"><span>年排</span><input class="year-rank-v16" inputmode="numeric" pattern="[0-9]*" value="${row.rank??''}" placeholder="名次"><input class="year-participants-v16" inputmode="numeric" pattern="[0-9]*" value="${row.participants??''}" placeholder="年级人数"></div><div class="subject-rank-row-v16"><span>班排</span><input class="class-rank-v16" inputmode="numeric" pattern="[0-9]*" value="${row.classRank??''}" placeholder="名次"><input class="class-participants-v16" inputmode="numeric" pattern="[0-9]*" value="${row.classParticipants??''}" placeholder="班级人数"></div></div></div>`;}
   function renderRows(){
     list.innerHTML=rows.map(card).join('');
     $$('.remove-exam-subject-v10',list).forEach(function(button,index){button.onclick=function(){sync();rows.splice(index,1);renderRows();totals();};});

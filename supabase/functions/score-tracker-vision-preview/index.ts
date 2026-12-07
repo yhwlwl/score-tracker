@@ -285,6 +285,7 @@ Deno.serve(async (req) => {
   let requestId = crypto.randomUUID();
   const startedAt = Date.now();
   let quota: any = null, user: any = null, config: any = null;
+  let creditProtocol=false;
   let auditStarted = false, connectivityReserved = false, billingStarted=false, callNumber=0, phase = "request_received", action = "recognize";
   const billedFetch:typeof fetch=(url,init)=>meteredModelFetch(db,user.id,requestId,`${requestId}:vision:${callNumber++}`,String(url),init);
   let images: string[] = [], parts: any[] = [], stats: any[] = [], attempts: any[] = [], rawOutput = "";
@@ -348,11 +349,12 @@ Deno.serve(async (req) => {
     }
     return json({ ...body, request_id: requestId, ...(status >= 400 ? { stage: phase } : {}),
       diagnostics: { model: config?.model || null, attempt_count: attempts.length, elapsed_ms: elapsed, max_output_tokens: action === "readiness" ? 0 : action === "connectivity_test" ? 32 : OUTPUT_TOKENS },
-      ...(quota ? { quota } : {}) }, status);
+      ...(quota ? { quota:creditProtocol?quota:{...quota,unit:'legacy_estimate',remaining:Math.floor(Number(quota.remaining||0)/13),limit:Math.floor(Math.max(Number(quota.limit||0),Number(quota.remaining||0))/13),used:0,tier_name:'积分制（预计次数，刷新至新版查看）',tier_enabled:false} } : {}) }, status);
   };
 
   try {
     const body = await req.json().catch(() => ({}));
+    creditProtocol=body?.credit_protocol===1;
     if (!body || typeof body !== "object" || Array.isArray(body)) return reply({error:"请求内容不完整，请重新选择图片",code:"invalid_request_body"},400);
     if(body.action==='release_capabilities'){const c=await aiReleaseCapabilities(db);return json(c,c.migration_ready?200:503);}
     if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.request_id || "")) requestId = body.request_id;

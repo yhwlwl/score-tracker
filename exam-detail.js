@@ -1,7 +1,17 @@
 /* One exam, one place to read its scores, ranks and saved papers. */
 (function () {
   'use strict';
-  var view = null, editor = null, generation = 0;
+  var view = null, editor = null, generation = 0, exposureOwner = '', exposureSeen = new Set(), exposureObserver = null, exposureNodes = new Set();
+  function observeReflection(node, source) {
+    if (!node || !owner()) return;
+    var key = owner() + ':' + state.token;
+    if (key !== exposureOwner) { exposureOwner = key; exposureSeen.clear(); exposureNodes.clear(); if (exposureObserver) exposureObserver.disconnect(); exposureObserver = null; }
+    if (exposureSeen.has(source)) return;
+    if (!window.IntersectionObserver) return;
+    if (!exposureObserver) exposureObserver = new IntersectionObserver(function (entries) { entries.forEach(function (entry) { if (!entry.isIntersecting || !entry.target.isConnected || exposureOwner !== owner() + ':' + state.token) return; var src=entry.target.dataset.reflectionExposure; if (!src || exposureSeen.has(src)) return; exposureSeen.add(src); track('exam_reflection_entry_shown',{source:src}); exposureNodes.forEach(function (n) { if (n.dataset.reflectionExposure === src || !n.isConnected) { exposureObserver.unobserve(n); exposureNodes.delete(n); } }); }); }, {threshold:.5});
+    exposureNodes.forEach(function (n) { if (!n.isConnected) { exposureObserver.unobserve(n); exposureNodes.delete(n); } });
+    node.dataset.reflectionExposure=source; exposureNodes.add(node); exposureObserver.observe(node);
+  }
   var esc = function (v) { return escapeHtml(v == null ? '' : String(v)); };
   function number(v) { return v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v); }
   function fmt(v) { return v == null ? '—' : String(Math.round(v * 10) / 10); }
@@ -23,7 +33,7 @@
     var r = rankInfoByScopeV16(exam, subject, scope), n = number(r.rank), count = number(r.participants);
     if (!(n >= 1 && Number.isInteger(n))) n = null;
     if (!(count >= 1 && Number.isInteger(count))) count = null;
-    if (n !== null && count !== null && n > count) return { n: n, count: count, percent: null, invalid: true };
+    if (n !== null && count !== null && n > count) return { n: n, count: count, percent: null, invalid: true, recordedPercent: r.directPercent ? number(r.positionPercent) : null };
     var direct = r.directPercent ? number(r.positionPercent) : null;
     return { n: n, count: count, percent: direct !== null && direct >= 0 && direct <= 100 ? direct : n !== null && count !== null ? n / count * 100 : null };
   }
@@ -31,13 +41,22 @@
     return r.n !== null ? '第 ' + fmt(r.n) + ' 名' : r.percent !== null ? '前 ' + fmt(r.percent) + '%' : '未录入';
   }
   function rankSub(r) {
-    if (r.invalid) return '名次大于参考人数，请核对';
-    return (r.count !== null ? '共 ' + fmt(r.count) + ' 人' : r.n !== null ? '未填参考人数' : '') + (r.percent !== null && r.n !== null ? ' · 前 ' + fmt(r.percent) + '%' : '');
+    if (r.invalid) return '共 '+fmt(r.count)+' 人'+(r.recordedPercent!==null&&r.recordedPercent!==undefined?' · 录入位比 前'+fmt(r.recordedPercent)+'%':'')+' · 名次超过人数，请核对';
+    return [r.count !== null ? '共 ' + fmt(r.count) + ' 人' : r.n !== null ? '未填参考人数' : '', r.percent !== null && r.n !== null ? '前 ' + fmt(r.percent) + '%' : ''].filter(Boolean).join(' · ');
   }
   function model(exam) {
     var moduleNames = new Set((state.modulesV18 || []).map(function (m) { return m.name; }));
-    var rows = Object.keys(exam.scores || {}).filter(function (name) { return !moduleNames.has(name); }).map(function (name) {
+    var rawKeys = Object.keys(exam.scores || {}).filter(function (name) { return !moduleNames.has(name); });
+    var orderFallback = ['语文', '数学', '英语', '物理', '历史', '化学', '生物', '地理', '政治'];
+    var keys = typeof window !== 'undefined' && typeof window.sortSubjectNames === 'function'
+      ? window.sortSubjectNames(rawKeys)
+      : rawKeys.slice().sort(function (a, b) {
+          var ai = orderFallback.indexOf(a), bi = orderFallback.indexOf(b);
+          return (ai >= 0 ? ai : 1000 + rawKeys.indexOf(a)) - (bi >= 0 ? bi : 1000 + rawKeys.indexOf(b));
+        });
+    var rows = keys.map(function (name) {
       var s = exam.scores[name], actual = number(examScore(exam, name, 'actual')), max = number(examMax(exam, name));
+      if(finalOnlySubjectV62(name)&&number(s.actual)===null&&number(s.raw)!==null)max=number(s.rawMax)||max;
       return { name: name, actual: actual, max: max, raw: number(s.raw), rawMax: number(s.rawMax) || max,
         fallback: number(s.actual) === null && actual !== null, target: number(s.target), excluded: !!s.excludeFromTotal,
         rate: actual !== null && actual >= 0 && max > 0 && actual <= max ? actual / max * 100 : null,
@@ -123,54 +142,95 @@
   function changeText(point, recent) { return Math.abs(point.x) < 0.005 ? '基本持平' : (point.x > 0 ? '进步 ' : '退步 ') + fmtChange(Math.abs(point.x)) + (recent ? ' 个百分点 / 场' : ' 个百分点'); }
   function metric(label, value, sub) { return '<div class="ed-metric"><span>' + esc(label) + '</span><strong>' + esc(value) + '</strong><small>' + esc(sub || '') + '</small></div>'; }
   function header(exam) {
-    return '<div class="ed-top">' + button(view && view.returnPage === 'stats' ? '← 返回题型分析' : '← 返回考试记录', 'back') + button('编辑 / 补录', 'edit') + '</div><header class="ed-heading"><span class="ed-eyebrow">单次考试详情</span><h1 tabindex="-1">' + esc(exam.name) + '</h1><p>' + esc(fmtYearDate(exam.exam_date) + (exam.end_date && exam.end_date !== exam.exam_date ? ' — ' + fmtYearDate(exam.end_date) : '') + ' · ' + (exam.grade_level || '未分类')) + (exam.is_hidden ? ' · 已从趋势图隐藏，仍可查看完整记录' : '') + '</p></header>';
+    return '<div class="ed-top">' + button(view && view.originPage === 'home' ? '← 返回首页' : view && view.originPage === 'stats' ? '← 返回题型分析' : '← 返回考试记录', 'back') + button('编辑 / 补录', 'edit') + '</div><header class="ed-heading"><span class="ed-eyebrow">单次考试详情</span><h1 tabindex="-1">' + esc(exam.name) + '</h1><p>' + esc(fmtYearDate(exam.exam_date) + (exam.end_date && exam.end_date !== exam.exam_date ? ' — ' + fmtYearDate(exam.end_date) : '') + ' · ' + (exam.grade_level || '未分类')) + (exam.is_hidden ? ' · 已从趋势图隐藏，仍可查看完整记录' : '') + '</p></header>';
   }
   function overview(exam, m) {
     var totalLabel = m.manual ? '已录入总分' : m.complete ? '本次总分' : '已录入科目小计';
     var totalSub = m.manual ? '使用手动填写的总分' : '计入总分的 ' + m.scored.length + ' / ' + m.included.length + ' 科已出分';
     var rateSub = m.manual ? '手动总分不推算满分与得分率' : m.complete ? '总分 ÷ 本次各科满分之和' : '全部计分科目出分后计算';
     var extra = [['city_rank','city_participants','市排名'],['district_rank','district_participants','区排名']].map(function (pair) {
-      var r = number(exam[pair[0]]), n = number(exam[pair[1]]); return r > 0 ? '<span>' + pair[2] + ' <b>第 ' + fmt(r) + ' 名</b>' + (n > 0 ? ' / ' + fmt(n) + ' 人' : '') + '</span>' : '';
+      var r = number(exam[pair[0]]), n = number(exam[pair[1]]); return r > 0 || n > 0 ? '<span>' + pair[2] + ' <b>' + (r > 0?'第 '+fmt(r)+' 名':'未录入名次') + '</b>' + (n > 0 ? ' / ' + fmt(n) + ' 人' : '') + '</span>' : '';
     }).join('');
-    var targetText = m.gap === null ? '' : m.gap >= 0 ? '已达到本次总目标' + (m.gap ? '，超出 ' + fmt(m.gap) + ' 分' : '') : '距离本次总目标还差 ' + fmt(-m.gap) + ' 分';
+    var rawTotal=number(exam.total_raw_score);if(rawTotal!==null)extra+='<span>原始总分 <b>'+esc(String(rawTotal))+'</b></span>';extra+=referenceSummary(exam,'总分');
+    var explicit=exam.exam_goals?.items?.total;
+    var targetText = explicit||m.gap === null ? '' : m.gap >= 0 ? '已达到本次总目标' + (m.gap ? '，超出 ' + fmt(m.gap) + ' 分' : '') : '距离本次总目标还差 ' + fmt(-m.gap) + ' 分';
     return '<section class="ed-overview" aria-label="考试整体概况"><div class="ed-metrics">' +
       metric(totalLabel, fmt(m.total), totalSub) + metric('总得分率', m.rate === null ? '—' : fmt(m.rate) + '%', rateSub) +
       metric('年级排名', rankText(m.year), rankSub(m.year)) + metric('班级排名', rankText(m.class), rankSub(m.class)) +
-      '</div>' + (targetText || extra ? '<div class="ed-context">' + (targetText ? '<span>' + targetText + '</span>' : '') + extra + '</div>' : '') +
-      '<nav class="ed-nav" aria-label="考试详情目录">' + button('各科成绩', 'jump:scores') + button('本场变化', 'jump:changes') + button('强弱科四象限', 'jump:quadrants') + button('考后反思', 'jump:reflection') + (paperReviewAvailable() ? button('已录入试题', 'jump:papers') : '') + '</nav></section>';
+      '</div>' + (targetText || extra || explicit ? '<div class="ed-context">' + (targetText ? '<span>' + targetText + '</span>' : '') + (explicit?goalSummary(exam,'total',null):'')+extra + '</div>' : '') +
+      '<nav class="ed-nav" aria-label="考试详情目录">' + button('各科成绩', 'jump:scores') + button('本场变化', 'jump:changes') + button('强弱科四象限', 'jump:quadrants') + button('考后反思', 'jump:reflection', 'ed-reflection-nav') + (paperReviewAvailable() ? button('已录入试题', 'jump:papers') : '') + '</nav></section>';
   }
   function cell(label, text) { return '<td data-label="' + label + '">' + text + '</td>'; }
   function rankCell(r) { return '<span>' + esc(rankText(r)) + '</span><small>' + esc(rankSub(r)) + '</small>'; }
-  function averageCell(exam, r) {
-    return [['year','年级'],['class','班级']].map(function (pair) {
-      var v = window.ScoreAverages && window.ScoreAverages.value(exam, r.name, pair[0], false);
-      if (v == null) return '';
-      return '<span>' + pair[1] + ' ' + fmt(v) + '</span>' + (r.actual !== null ? '<small>' + (r.actual === v ? '与均分持平' : (r.actual > v ? '高于' : '低于') + '均分 ' + fmt(Math.abs(r.actual - v)) + ' 分') + '</small>' : '');
-    }).join('') || '—';
+  // The saved reference value can exist even if it is no longer comparable
+  // (e.g. a subject's full marks or a combination's membership changed).
+  function referenceSummary(exam,name){
+    var api=window.ScoreAverages,key=api?.key(name)||(name==='总分'?'total':'s:'+name),saved=exam.averages?.[key];if(!saved)return '';
+    var list=[['year','年级均分'],['yearMax','年级最高分'],['class','班级均分'],['classMax','班级最高分'],['undergraduate','本科线'],['specialCutoff','特控线']].map(function(p){
+      var v=number(saved[p[0]]);if(v===null)return '';var cutoff=p[0]==='undergraduate'||p[0]==='specialCutoff',personal=cutoff&&api?api.finalScore(exam,name):null,line=cutoff&&api?api.value(exam,name,p[0],false):null;var gap=personal!==null&&line!==null?signed(personal-line)+' 分':'';return '<span class="ed-saved-item"><span>'+p[1]+'</span> <b>'+esc(String(v))+'</b>'+(gap?' <small>（'+esc(gap)+'）</small>':'')+'</span>';
+    }).filter(Boolean);
+    if(!list.length)return '';
+    var comparable=!!api&&saved.basis===api.basis(exam,name);
+    return '<div class="ed-saved-reference">'+list.join('')+(!comparable?'<small>原录入口径可能不同，仅展示原记录。</small>':'')+'</div>';
+  }
+  function goalSummary(exam,key,row){
+    var api=window.ScoreExamGoalReview,G=window.ScoreExamGoals;
+    var g=api?.goalOf(exam,key,false)||(row&&row.target!==null?{score:row.target,max:row.max}:null);
+    if(!g)return '未设置';
+    var actual=key.startsWith('s:')?api?.subjectActual(exam,key.slice(2)):api?.groupActual(exam,key);
+    var bits=[];
+    function status(kind){
+      var result=actual&&G?.evaluate(g,actual,kind);
+      if(!result)return '待补录';
+      if(result.met)return '已达标';
+      var unit=kind==='score'?(number(g.max)===number(actual.max)?'分':'个百分点'):g.rankType==='number'?'名':'个百分点';
+      return '差'+fmt(Math.abs(result.gap))+unit;
+    }
+    if(number(g.score)!==null)bits.push('<span class="ed-saved-goal"><b>分数 '+esc(String(g.score))+(number(g.max)!==null?' / '+esc(String(g.max)):'')+'</b><small>'+esc(status('score'))+'</small></span>');
+    if(number(g.rank)!==null)bits.push('<span class="ed-saved-goal"><b>排名 前'+esc(String(g.rank))+(g.rankType==='percent'?'%':'名')+'</b><small>'+esc(status('rank'))+'</small></span>');
+    return bits.join('')||'未设置';
+  }
+  function referenceCards(exam,m) {
+    var api=window.ScoreAverages;if(!api)return '';
+    var subjects=[{name:'总分',actual:m.total,max:m.manual?null:m.max}].concat(m.rows);
+    (state.modulesV18||[]).filter(function(mod){return (exam.moduleIds||[]).includes(mod.id);}).forEach(function(mod){var rows=mod.subjects.map(function(n){return m.rows.find(function(r){return r.name===n;});});subjects.push({name:mod.name,actual:api.finalScore(exam,mod.name),max:rows.every(function(r){return r&&r.max>0;})?rows.reduce(function(n,r){return n+r.max;},0):null});});
+    var cards=subjects.map(function(r){
+      var personal=api.finalScore(exam,r.name);if(personal===null||r.actual===null||Math.abs(personal-r.actual)>0.000001)return '';
+      var panels=['year','class'].map(function(scope){
+        var mean=api.value(exam,r.name,scope,false),top=api.value(exam,r.name,scope+'Max',false);
+        if(mean===null&&top===null)return '';
+        var dots=[{label:'我的',v:personal,color:'var(--accent)'},{label:'均分',v:mean,color:'#d38429'},{label:'最高',v:top,color:'#369b85'}].filter(function(d){return d.v!==null;});
+        return '<div class="ed-ref-panel" data-reference-scope="'+scope+'">'+(r.max>0&&dots.every(function(d){return d.v>=0&&d.v<=r.max;})?'<div class="ed-ref-track"><i style="width:'+personal/r.max*100+'%"></i>'+dots.map(function(d){return '<b style="left:'+d.v/r.max*100+'%;background:'+d.color+'"></b>';}).join('')+'</div><div class="ed-ref-axis"><span>0</span><span>'+fmt(r.max)+'</span></div>':'')+'<div class="ed-ref-values">'+dots.map(function(d){return '<span><i style="background:'+d.color+'"></i>'+d.label+' <strong>'+fmt(d.v)+'</strong></span>';}).join('')+'</div><div class="ed-ref-diff">'+(mean===null?'':'<span>较均分 '+signed(personal-mean)+' 分</span>')+(top===null||top<personal?'':'<span>距最高分 '+fmt(top-personal)+' 分</span>')+'</div></div>';
+      });
+      if(!panels.some(Boolean))return '';
+      var year=!!panels[0],cls=!!panels[1];
+      return '<article class="ed-ref-card" data-ref-selected="'+(year?'year':'class')+'"><div class="ed-ref-head"><strong>'+esc(r.name)+'</strong><span>'+fmt(personal)+(r.max>0?' / '+fmt(r.max):'')+'</span></div><div class="ed-ref-switch">'+(year?'<button type="button" data-reference-toggle="year" aria-pressed="true">年级</button>':'')+(cls?'<button type="button" data-reference-toggle="class" aria-pressed="'+(!year)+'">班级</button>':'')+'</div>'+panels.join('')+'</article>';
+    }).filter(Boolean);
+    return cards.length?'<details class="ed-combinations ed-reference-charts"><summary>参考成绩对比图</summary><div class="ed-ref-grid">'+cards.join('')+'</div></details>':'';
   }
   function scores(exam, m) {
-    var hasAverages = m.rows.some(function (r) { return averageCell(exam, r) !== '—'; });
-    return '<section class="ed-section" id="ed-scores" tabindex="-1"><div class="ed-section-head"><div><span class="ed-eyebrow">01 / 成绩</span><h2>各科得分与排名</h2><p>最终分与原始分分开展示，目标差按最终分计算。</p></div></div>' +
-      (m.rows.length ? '<div class="ed-table-wrap"><table class="ed-table"><thead><tr>' + ['科目','最终分 / 满分','原始分 / 满分','得分率','目标 / 差值','年级排名','班级排名'].concat(hasAverages ? ['平均分'] : []).map(function (s) { return '<th scope="col">' + s + '</th>'; }).join('') + '</tr></thead><tbody>' + m.rows.map(function (r) {
+    var hasAverages = m.rows.some(function(r){return !!referenceSummary(exam,r.name);});
+    return '<section class="ed-section" id="ed-scores" tabindex="-1"><div class="ed-section-head"><div><span class="ed-eyebrow">01 / 成绩</span><h2>各科得分与排名</h2><p>已录入的分数、排名、目标和参考成绩。</p></div></div>' +
+      (m.rows.length ? '<div class="ed-table-wrap"><table class="ed-table"><thead><tr>' + ['科目','最终分 / 满分','得分率','目标 / 差值','年级排名','班级排名'].concat(hasAverages ? ['参考成绩'] : []).map(function (s) { return '<th scope="col">' + s + '</th>'; }).join('') + '</tr></thead><tbody>' + m.rows.map(function (r) {
         return '<tr><th scope="row">' + esc(r.name) + (r.excluded ? '<small>统计项 · 不计总分</small>' : '') + '</th>' +
-          cell('最终分', '<b>' + fmt(r.actual) + '</b> / ' + fmt(r.max) + (r.fallback ? '<small>同满分原始分</small>' : '')) +
-          cell('原始分', r.raw === null ? '—' : fmt(r.raw) + ' / ' + fmt(r.rawMax)) + cell('得分率', r.rate === null ? '—' : fmt(r.rate) + '%') +
-          cell('目标', r.target === null ? '未设置' : fmt(r.target) + (r.actual !== null ? '<small>' + (r.actual === r.target ? '已达标' : signed(r.actual - r.target) + ' 分') + '</small>' : '')) +
-          cell('年级排名', rankCell(r.year)) + cell('班级排名', rankCell(r.class)) + (hasAverages ? cell('平均分', averageCell(exam, r)) : '') + '</tr>';
-      }).join('') + '</tbody></table></div>' : '<p class="ed-empty">还没有科目数据，点击“编辑 / 补录”添加成绩。</p>') + (window.ScoreQuestionTypes ? window.ScoreQuestionTypes.detail(exam) : '') + combinations(exam, m) + '</section>';
+          cell('最终分', '<b>' + fmt(r.actual) + '</b> / ' + fmt(r.max) + (r.fallback && !finalOnlySubjectV62(r.name) ? '<small>同满分原始分</small>' : '') + (r.raw!==null?'<small>原始分 '+esc(String(r.raw))+(finalOnlySubjectV62(r.name)||(r.rawMax>0&&r.rawMax!==r.max)?' / '+esc(String(r.rawMax??'—')):'')+'</small>':'')) +
+          cell('得分率', r.rate === null ? '—' : fmt(r.rate) + '%') +
+          cell('目标', goalSummary(exam,'s:'+r.name,r)) +
+          cell('年级排名', rankCell(r.year)) + cell('班级排名', rankCell(r.class)) + (hasAverages ? cell('参考成绩', referenceSummary(exam,r.name) || '—') : '') + '</tr>';
+      }).join('') + '</tbody></table></div>' : '<p class="ed-empty">还没有科目数据，点击“编辑 / 补录”添加成绩。</p>') + (window.ScoreQuestionTypes ? window.ScoreQuestionTypes.detail(exam) : '') + combinations(exam, m) + referenceCards(exam,m) + '</section>';
   }
   function combinations(exam, m) {
     var selected = (state.modulesV18 || []).filter(function (mod) { return (exam.moduleIds || []).includes(mod.id); });
     if (!selected.length) return '';
     var ranks = exam.moduleRanks || {};
     if (!Object.keys(ranks).length) { try { ranks = JSON.parse(localStorage.getItem('st_moduleranks_v25_' + (state.user.username || 'anon')) || '{}')[exam.exam_date + '|' + exam.name] || {}; } catch (_) {} }
-    return '<details class="ed-combinations"><summary>科目组合 <span>' + selected.length + ' 组</span></summary><div class="ed-combo-grid">' + selected.map(function (mod) {
+    return '<details class="ed-combinations" open><summary>科目组合 <span>' + selected.length + ' 组</span></summary><div class="ed-combo-grid">' + selected.map(function (mod) {
       var members = mod.subjects.map(function (s) { return m.rows.find(function (r) { return r.name === s; }); });
       var complete = members.length > 0 && members.every(function (r) { return r && r.actual !== null; });
-      var total = complete ? members.reduce(function (n, r) { return n + r.actual; }, 0) : null, mr = ranks[mod.id] || {};
-      return '<article><h3>' + esc(mod.name) + '</h3><p>' + esc(mod.subjects.join(' + ')) + '</p><b>' + (total === null ? '科目分数待补齐' : fmt(total) + ' 分') + '</b>' + [['yearRank','yearParticipants','年排'],['classRank','classParticipants','班排']].map(function (pair) {
-        var n = number(mr[pair[0]]), people = number(mr[pair[1]]); return n !== null ? '<small>' + pair[2] + ' ' + fmt(n) + (people !== null ? ' / ' + fmt(people) + ' 人' : '') + '</small>' : '';
-      }).join('') + '</article>';
+      var total = complete ? members.reduce(function (n, r) { return n + r.actual; }, 0) : null, mr = ranks[mod.id] || {}, max=members.every(function(r){return r&&r.max>0;})?members.reduce(function(n,r){return n+r.max;},0):null, raw=members.length&&members.every(function(r){return r&&r.raw!==null;})?members.reduce(function(n,r){return n+r.raw;},0):null;
+      return '<article><h3>' + esc(mod.name) + '</h3><p>' + esc(mod.subjects.join(' + ')) + '</p><b>' + (total === null ? '科目分数待补齐' : fmt(total)+(max>0?' / '+fmt(max):' 分')) + '</b>' + [['yearRank','yearParticipants','年排','yearPositionPercent'],['classRank','classParticipants','班排','classPositionPercent']].map(function (pair) {
+        var n = number(mr[pair[0]]), people = number(mr[pair[1]]), pct=number(mr[pair[3]]); if(pct===null&&n>0&&people>=n)pct=n/people*100;var bits=[n!==null?'第 '+fmt(n)+' 名':'',people!==null?'共 '+fmt(people)+' 人':'',pct!==null?'前 '+fmt(pct)+'%':''].filter(Boolean);return bits.length?'<small>'+pair[2]+' '+bits.join(' · ')+'</small>':'';
+      }).join('')+(raw!==null?'<small>原始分 '+fmt(raw)+'</small>':'')+'<div class="ed-combo-goals">'+(window.ScoreExamGoalReview?.goalOf(exam,'m:'+mod.id,false)?goalSummary(exam,'m:'+mod.id,null):'')+'</div>'+referenceSummary(exam,mod.name)+'</article>';
     }).join('') + '</div></details>';
   }
   function plot(data) {
@@ -336,21 +396,22 @@
     var v = view, m = model(exam), content = document.getElementById('content');
     generation++; v.loading = false;
     if (!v.scope) v.scope = m.included.filter(function (r) { return r.year.percent !== null; }).length < 2 && m.included.filter(function (r) { return r.class.percent !== null; }).length >= 2 ? 'class' : 'year';
-    content.innerHTML = '<div class="ed-page">' + header(exam) + (v.report ? '<div class="ed-reader"></div>' : overview(exam, m) + scores(exam, m) + '<section class="ed-section" id="ed-changes" tabindex="-1"></section><section class="ed-section" id="ed-quadrants" tabindex="-1"></section><section class="ed-section ed-reflection" id="ed-reflection" tabindex="-1"></section>' + (paperReviewAvailable() ? '<section class="ed-section" id="ed-papers" tabindex="-1"><div class="ed-section-head"><div><span class="ed-eyebrow">05 / 试题与作答</span><h2>这次考试的试卷</h2><p>按科目查看已录入的题目、作答、批改分与原始扫描件。查看已有内容不计分析次数。</p></div></div><div class="ed-paper-content"></div></section>' : '')) + '</div>';
+    content.innerHTML = '<div class="ed-page">' + header(exam) + (v.report ? '<div class="ed-reader"></div>' : overview(exam, m) + scores(exam, m) + (window.ScoreExamGoalReview?window.ScoreExamGoalReview.recap(exam):"") + '<section class="ed-section" id="ed-changes" tabindex="-1"></section><section class="ed-section" id="ed-quadrants" tabindex="-1"></section><section class="ed-section ed-reflection" id="ed-reflection" tabindex="-1"></section>' + (paperReviewAvailable() ? '<section class="ed-section" id="ed-papers" tabindex="-1"><div class="ed-section-head"><div><span class="ed-eyebrow">05 / 试题与作答</span><h2>这次考试的试卷</h2><p>按科目查看已录入的题目、作答、批改分与原始扫描件。查看已有内容不计分析次数。</p></div></div><div class="ed-paper-content"></div></section>' : '')) + '</div>';
     content.querySelector('.ed-page').onclick = function (e) {
+      var toggle=e.target.closest('[data-reference-toggle]');if(toggle){var card=toggle.closest('.ed-ref-card');card.dataset.refSelected=toggle.dataset.referenceToggle;card.querySelectorAll('[data-reference-toggle]').forEach(function(b){b.setAttribute('aria-pressed',String(b===toggle));});return;}
       var b = e.target.closest('[data-ed]'); if (!b) return;
       var action = b.dataset.ed;
       if (action === 'back') {
         if (!leave()) return;
         track('exam_detail_closed', { reason: 'back' });
-        var scroll = v.scroll; state.page = v.returnPage || 'records'; view = null; render(); window.scrollTo(0, scroll);
-        var original = Array.from(document.querySelectorAll('[data-exam-detail],[data-qta-exam]')).find(function (b) { return (b.dataset.examDetail || b.dataset.qtaExam) === exam.id; }); if (original) original.focus({ preventScroll: true });
+        var scroll = v.scroll; state.page = v.originPage === 'home' ? 'home' : v.originPage === 'stats' ? 'stats' : 'records'; view = null; render(); window.scrollTo(0, scroll);
+        var original = v.originPage === 'home' ? document.querySelector('[data-home-reflection]') : v.originPage === 'stats' ? Array.from(document.querySelectorAll('[data-qta-exam]')).find(function(b){return b.dataset.qtaExam===exam.id;}) : Array.from(document.querySelectorAll(v.reflectionSource === 'records' ? '[data-exam-reflection]' : '[data-exam-detail]')).find(function (b) { return (b.dataset.examDetail || b.dataset.examReflection) === exam.id; }); if (original) original.focus({ preventScroll: true });
       } else if (action === 'edit') {
         track('exam_detail_edit_opened');
         if (editor) { if (!leave()) return; v.report = null; renderPage(); }
         openExam(currentExam());
       }
-      else if (action.startsWith('jump:')) { var sectionName = action.slice(5), section = document.getElementById('ed-' + sectionName); if (section) { track('exam_detail_section_jumped', { section: sectionName }); section.focus({ preventScroll: true }); if (section.scrollIntoView) section.scrollIntoView({ block: 'start' }); } }
+      else if (action.startsWith('jump:')) { var sectionName = action.slice(5), section = document.getElementById('ed-' + sectionName); if (section) { track('exam_detail_section_jumped', { section: sectionName }); if (sectionName === 'reflection') { v.reflectionSource = 'exam_detail'; jumpReflection('exam_detail'); return; } section.focus({ preventScroll: true }); if (section.scrollIntoView) section.scrollIntoView({ block: 'start' }); } }
       else if (action === 'refresh-papers' || action === 'more-papers') { track('exam_detail_papers_action', { action: action === 'more-papers' ? 'load_more' : 'refresh' }); loadPapers(v, action === 'more-papers'); }
       else if (action.startsWith('paper:') || action.startsWith('report:')) {
         var r = v.papers.find(function (p) { return p.request_id === action.slice(action.indexOf(':') + 1); });
@@ -364,21 +425,29 @@
         closeLabel: '← 返回本次考试详情', isActive: function () { return active(v) && view.report === r; },
         onClose: function () { editor = null; v.report = null; v.papers = null; renderPage(); } };
       window.ScorePaperReview.mount(editor, r.subject, null);
-    } else { drawChanges(exam); bindQuadrants(exam, m); window.ScoreExamReflection.mount(document.getElementById('ed-reflection'), { userId: v.user, token: v.token, examId: v.id, owns: function () { return v.user === owner() && v.token === state.token; } }); if (v.papers) drawPapers(v); else loadPapers(v, false); }
+    } else { observeReflection(content.querySelector('.ed-reflection-nav'), 'exam_detail'); drawChanges(exam); bindQuadrants(exam, m); window.ScoreExamReflection.mount(document.getElementById('ed-reflection'), { userId: v.user, token: v.token, examId: v.id, source: function () { return v.reflectionSource; }, owns: function () { return v.user === owner() && v.token === state.token; } }); if (v.papers) drawPapers(v); else loadPapers(v, false); }
   }
-  function open(id) {
+  function reflectionIcon() { return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M14 15l-4 1 1-4 8-8a2.1 2.1 0 0 1 3 3z"/></svg>'; }
+  function reflectionLabel(exam) { return typeof exam.reflection === 'string' && exam.reflection.trim() ? '查看反思' : '写反思'; }
+  function jumpReflection(source) {
+    var section = document.getElementById('ed-reflection'); if (!section) return;
+    track('exam_reflection_entry_clicked', { source: source });
+    section.focus({ preventScroll: true });
+    if (section.scrollIntoView) section.scrollIntoView({ block: 'start' });
+  }
+  function open(id, source) {
     var exam = allExams().find(function (e) { return e.id === id; }); if (!exam || !leave()) return;
-    view = { id: id, returnPage: state.page === 'stats' && window.ScoreQuestionTypeAnalysis && window.ScoreQuestionTypeAnalysis.active() ? 'stats' : 'records', user: owner(), token: state.token, scroll: window.scrollY || 0, papers: null, offset: 0, more: false, loading: false, subject: '', chartMode: 'movement', trendWindow: 'previous', sameCategory: false };
-    track('exam_detail_opened', { source: 'records' });
+    view = { id: id, user: owner(), token: state.token, originPage: state.page, reflectionSource: source || 'exam_detail', scroll: window.scrollY || 0, papers: null, offset: 0, more: false, loading: false, subject: '', chartMode: 'movement', trendWindow: 'previous', sameCategory: false };
+    track('exam_detail_opened', { source: source || 'records' });
     state.page = 'records'; render(); window.scrollTo(0, 0);
-    var heading = document.querySelector('.ed-heading h1'); if (heading) heading.focus({ preventScroll: true });
+    if (source) jumpReflection(source); else { var heading = document.querySelector('.ed-heading h1'); if (heading) heading.focus({ preventScroll: true }); }
   }
   var recordBefore = recordHtml;
   recordHtml = function (exam) {
-    return recordBefore.apply(this, arguments).replace(/(<div class="record-actions[^\"]*">)/, '$1<button type="button" class="record-action-btn-v10 ed-view-button" data-exam-detail="' + esc(exam.id) + '">查看详情</button>');
+    return recordBefore.apply(this, arguments).replace(/(<div class="record-actions[^"]*">)/, '$1<button type="button" class="record-action-btn-v10 ed-view-button" data-exam-detail="' + esc(exam.id) + '">查看详情</button><button type="button" class="record-action-btn-v10 ed-reflection-quick" data-exam-reflection="' + esc(exam.id) + '">' + reflectionIcon() + reflectionLabel(exam) + '</button>');
   };
   var bindBefore = bindPage;
-  bindPage = function () { bindBefore.apply(this, arguments); document.querySelectorAll('[data-exam-detail]').forEach(function (b) { b.onclick = function () { open(b.dataset.examDetail); }; }); };
+  bindPage = function () { bindBefore.apply(this, arguments); document.querySelectorAll('[data-exam-detail]').forEach(function (b) { b.onclick = function () { open(b.dataset.examDetail); }; }); document.querySelectorAll('[data-exam-reflection]').forEach(function (b) { b.onclick = function () { open(b.dataset.examReflection, 'records'); }; observeReflection(b, 'records'); }); };
   var renderBefore = renderPage;
   renderPage = function () {
     if (view && active(view)) {
@@ -394,8 +463,51 @@
       var previous = b.onclick; b.onclick = function (event) { if (!leave()) return; if (view && active(view)) track('exam_detail_closed', { reason: 'navigation' }); view = null; if (previous) previous.call(this, event); };
     });
   };
-  window.ScoreExamDetail = { open: open };
+  window.ScoreExamDetail = { open: open, openReflection: function (id, source) { open(id, source || 'exam_detail'); }, observeReflection: observeReflection };
+  // Reflect while entering scores, before the existing save button. No post-save call to action.
+  var entryOpen = openExam, entryApi = dataApiV7, entrySave = saveExam, entryWarnings = new WeakMap();
+  openExam = function (exam) {
+    var result = entryOpen.apply(this, arguments), modal = state.modal;
+    if (!modal || !modal.querySelector('#examName') || modal.querySelector('[data-entry-reflection]')) return result;
+    var actions = modal.querySelector('.modal-actions'); if (!actions) return result;
+    var source = exam || modal._restoredExamV61 || {}, id = source.id || null;
+    var snapshot = window.ScoreExamReflection.entrySnapshot(owner(), id, source);
+    var section = document.createElement('section'); section.className = 'ed-entry-reflection';
+    section.innerHTML = '<div class="ed-entry-reflection-heading"><span class="ed-entry-reflection-icon">'+reflectionIcon()+'</span><div><label for="edEntryReflection">考后反思 <small>选填</small></label><p>记录这次考试的收获、失分原因或下次的计划。</p></div></div><textarea id="edEntryReflection" data-entry-reflection rows="3" maxlength="10000" placeholder="随手记几句，也可以留空…"></textarea>';
+    var field = section.querySelector('textarea'); field.value = snapshot.text;
+    modal._entryReflection = snapshot; actions.before(section);
+    observeReflection(section, 'score_entry');
+    field.addEventListener('focus', function () { if (!field.dataset.tracked) { field.dataset.tracked='1'; track('exam_reflection_entry_clicked',{source:'score_entry'}); } });
+    return result;
+  };
+  dataApiV7 = async function (action, payload) {
+    var modal = state.modal, user = owner(), token = state.token;
+    var field = action === 'save_exam' && modal && payload && payload.exam && modal.querySelector('[data-entry-reflection]');
+    var snapshot = field && modal._entryReflection, value = field && field.value;
+    // Do not attach a note from an unrelated dialog to another exam.
+    var eligible = snapshot && (snapshot.id || null) === (payload.exam.id || null);
+    if (eligible) field.disabled = true;
+    try {
+      var result = await entryApi.apply(this, arguments);
+      if (eligible && result && result.ok && result.id && !result.planned && owner() === user && state.token === token && value !== snapshot.base) {
+        // Reflection persists separately, so any earlier snapshot is no longer authoritative.
+        delete result.examSnapshot;
+        var saved = await window.ScoreExamReflection.saveEntry({userId:user,token:token,examId:result.id,owns:function(){return owner()===user&&state.token===token;}},snapshot,value);
+        if (!saved.ok) entryWarnings.set(modal,saved.local?'成绩已保存，反思草稿已保留，可在考试详情继续同步':'成绩已保存，反思暂未同步，请在详情中重试（暂存于当前页面）');
+      }
+      return result;
+    } finally { if (eligible) field.disabled = false; }
+  };
+  saveExam = async function (id, modal) {
+    var user=owner(),token=state.token,result = await entrySave.apply(this, arguments), warning = modal && entryWarnings.get(modal);
+    if (modal) entryWarnings.delete(modal);
+    if (warning && !modal.isConnected && owner()===user && state.token===token) toast(warning);
+    return result;
+  };
   var style = document.createElement('style'); style.textContent = `
+.ed-reflection-prompts{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 12px}.ed-reflection-prompts button{font:inherit;font-size:12px;color:var(--accent);border:0;background:var(--accent-soft);border-radius:999px;padding:8px 12px;min-height:36px;cursor:pointer}.ed-reflection-prompts button:disabled{opacity:.5;cursor:default}.ed-reflection-quick{display:inline-flex!important;align-items:center;gap:5px;color:var(--accent)!important;font-weight:600!important;min-height:36px}.ed-reflection-quick svg{width:15px;height:15px;flex:none}.ed-nav .ed-reflection-nav{font-weight:650;border:1px solid var(--accent)!important}.ed-reflection-quick:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.ed-entry-reflection{margin:20px 0 14px;padding:14px 0 0;border-top:1px solid var(--line);min-width:0}.ed-entry-reflection-heading{display:flex;align-items:center;gap:10px;margin-bottom:10px}.ed-entry-reflection-icon{display:grid;place-items:center;width:36px;height:36px;flex:none;background:var(--accent-soft);color:var(--accent);border-radius:11px}.ed-entry-reflection-icon svg{width:20px;height:20px}.ed-entry-reflection-heading label{font-size:15px;font-weight:650;color:var(--text)}.ed-entry-reflection-heading label small{font-size:12px;font-weight:400;color:var(--muted);margin-left:6px}.ed-entry-reflection-heading p{font-size:12px;color:var(--muted);margin:3px 0 0;line-height:1.5}.ed-entry-reflection textarea{box-sizing:border-box;width:100%;min-height:84px;max-height:320px;resize:vertical;border:1px solid var(--line);border-radius:12px;background:var(--panel-solid);color:var(--text);padding:11px 12px;font:inherit;font-size:16px;line-height:1.55}.ed-entry-reflection textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
+
+
 .ed-page{max-width:1160px;margin:0 auto 64px;color:var(--text)}.ed-top{display:flex;justify-content:space-between;gap:10px;margin-bottom:24px}.ed-button,.ed-scope button,.ed-point-list button{font:inherit;font-size:13px;cursor:pointer;min-height:38px;padding:8px 13px;color:var(--text);border:1px solid var(--line);background:var(--panel-solid,#fff);border-radius:9px}.ed-primary,.ed-view-button{color:var(--accent)!important;background:var(--accent-soft)!important;border-color:transparent!important;font-weight:650}.ed-button:disabled{opacity:.55;cursor:wait}.ed-page button:focus-visible,.ed-quadrant g:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.ed-heading{margin-bottom:25px}.ed-eyebrow{font-size:11px;font-weight:700;letter-spacing:.12em;color:var(--muted)}.ed-heading h1{font-size:30px;line-height:1.4;margin:8px 0;overflow-wrap:anywhere}.ed-heading p,.ed-section-head p{color:var(--muted);font-size:13px;line-height:1.75;margin:6px 0}.ed-overview{background:var(--panel-solid,#fff);border:1px solid var(--line);border-radius:18px;padding:25px;margin-bottom:28px}.ed-metrics{display:grid;grid-template-columns:1.15fr 1fr 1fr 1fr;gap:24px}.ed-metric{display:flex;flex-direction:column;gap:9px;min-width:0}.ed-metric>span{font-size:13px;color:var(--muted)}.ed-metric strong{font-size:28px;letter-spacing:-.04em;line-height:1.4;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.ed-metric:first-child strong{font-size:38px;line-height:1.03;color:var(--accent)}.ed-metric small{font-size:11px;line-height:1.6;color:var(--muted)}.ed-context{display:flex;gap:10px 25px;flex-wrap:wrap;font-size:12px;padding-top:22px;color:var(--muted)}.ed-nav{border-top:1px solid var(--line);display:flex;gap:9px;flex-wrap:wrap;margin-top:23px;padding-top:18px}.ed-nav .ed-button{border:0;background:var(--accent-soft);color:var(--accent)}.ed-section{background:var(--panel-solid,#fff);border:1px solid var(--line);border-radius:17px;padding:25px;margin:22px 0;scroll-margin-top:22px;min-width:0}.ed-section-head{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:22px}.ed-section h2{font-size:21px;line-height:1.5;margin:6px 0}.ed-table-wrap{overflow-x:auto}.ed-table{width:100%;border-collapse:collapse;font-size:13px}.ed-table th,.ed-table td{padding:16px 10px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;min-width:70px}.ed-table thead th{font-size:11px;font-weight:500;color:var(--muted);white-space:nowrap;background:var(--cell,#f8f9fc)}.ed-table tbody th{min-width:80px;font-size:14px;font-weight:650}.ed-table td b{font-size:16px}.ed-table small{display:block;font-size:11px;font-weight:400;color:var(--muted);line-height:1.6;margin-top:5px}.ed-combinations{margin-top:22px}.ed-combinations summary,.ed-missing summary{font-size:13px;cursor:pointer}.ed-combinations summary span{margin-left:8px;color:var(--muted)}.ed-combo-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:16px}.ed-combo-grid article{border:1px solid var(--line);border-radius:12px;padding:16px}.ed-combo-grid h3{font-size:14px;margin:0}.ed-combo-grid p,.ed-combo-grid small{font-size:12px;line-height:1.6;color:var(--muted)}.ed-combo-grid small{display:block}.ed-scope{display:flex;flex:none;padding:3px;border:1px solid var(--line);border-radius:10px}.ed-scope button{background:transparent;border:0;padding:7px 12px}.ed-scope [aria-pressed=true]{color:var(--accent);background:var(--accent-soft);font-weight:650}.ed-chart-layout{display:grid;grid-template-columns:minmax(0,1fr) 210px;gap:24px;align-items:center}.ed-quadrant{display:block;width:100%;height:auto;overflow:visible}.ed-quadrant text{font-family:inherit;font-size:11px;fill:var(--muted)}.ed-quadrant .ed-quadrant-title{font-size:13px;font-weight:650;fill:var(--text)}.ed-quadrant .ed-dot-number{fill:#fff;font-size:11px;font-weight:700;pointer-events:none}.ed-quadrant g{cursor:pointer}.ed-grid-line{stroke:var(--line);stroke-width:.65;stroke-dasharray:3 5}.ed-axis{stroke:var(--muted);stroke-width:1;stroke-dasharray:4 4;fill:none}.ed-point-list{display:flex;gap:7px;flex-wrap:wrap;justify-content:center;margin:14px 0}.ed-point-list button{display:flex;align-items:center;gap:7px;font-size:12px;padding:6px 10px;min-height:36px}.ed-point-list i{display:grid;place-items:center;font-size:10px;font-style:normal;width:19px;height:19px;border-radius:50%;color:#fff}.ed-point-list [aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent)}.ed-inspect{padding:22px 18px;background:var(--cell,#f7f9fc);border-radius:14px;min-width:0}.ed-inspect h3{font-size:24px;margin:9px 0 14px;overflow-wrap:anywhere}.ed-tag{display:inline-block;font-size:12px;font-weight:650;padding:4px 8px;border-radius:6px;background:var(--accent-soft);color:var(--accent)}.ed-inspect dl{margin:20px 0}.ed-inspect dl>div{display:flex;justify-content:space-between;gap:10px;margin:12px 0;font-size:12px}.ed-inspect dt{color:var(--muted)}.ed-inspect dd{font-variant-numeric:tabular-nums;margin:0;text-align:right}.ed-inspect p{font-size:13px;line-height:1.7}.ed-inspect small{font-size:11px;color:var(--muted)}.ed-quadrant-groups{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px;border-top:1px solid var(--line);padding-top:20px;margin-top:17px}.ed-quadrant-groups h3{font-size:13px;margin:0 0 12px;display:flex;align-items:center;gap:7px}.ed-quadrant-groups i{width:7px;height:7px;border-radius:50%;flex:none}.ed-quadrant-groups b{font-size:14px;overflow-wrap:anywhere}.ed-quadrant-groups p,.ed-method,.ed-missing{font-size:12px;color:var(--muted);line-height:1.8}.ed-method{margin:18px 0 0}.ed-missing{margin-top:16px}.ed-missing ul{padding-left:20px}.ed-empty{padding:28px 15px;color:var(--muted);text-align:center;font-size:13px;line-height:1.8}.ed-empty h3{font-size:17px;color:var(--text)}.ed-paper-tools{display:flex;justify-content:space-between;gap:12px;align-items:end;margin-bottom:18px}.ed-paper-tools label{display:flex;align-items:center;gap:9px;font-size:12px;color:var(--muted)}.ed-paper-tools select{font:inherit;font-size:13px;color:var(--text);background:var(--panel-solid,#fff);border:1px solid var(--line);padding:9px;border-radius:9px;max-width:200px}.ed-paper-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.ed-paper{border:1px solid var(--line);border-radius:13px;padding:18px;display:flex;flex-direction:column;min-width:0}.ed-paper>div{display:flex;justify-content:space-between;gap:8px;align-items:center}.ed-status{font-size:11px;color:var(--muted)}.ed-paper h3{font-size:17px;line-height:1.6;margin:14px 0 7px;overflow-wrap:anywhere}.ed-paper p{font-size:12px;color:var(--muted);line-height:1.6}.ed-paper footer{display:flex;flex-wrap:wrap;gap:7px;padding-top:15px;margin-top:auto}.ed-paper-status{font-size:13px;color:var(--danger);margin:12px 0}.ed-reader .pr-main{max-width:900px}.ed-reader .pr-tabs{display:none}.ed-reader .pr-head h2{font-size:21px}.record-actions.record-actions-v10:has(.ed-view-button){flex-wrap:wrap!important}
 @media(max-width:900px){.ed-chart-layout{grid-template-columns:minmax(0,1fr)}.ed-inspect{display:block}.ed-inspect dl{display:flex;gap:25px;flex-wrap:wrap;margin:10px 0}.ed-inspect dl>div{gap:12px;margin:6px 0}.ed-inspect h3{font-size:20px;display:inline-block;margin-right:10px}.ed-inspect>.ed-eyebrow{display:block}.ed-quadrant-groups{grid-template-columns:repeat(2,minmax(0,1fr))}.ed-paper-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ed-metrics{gap:18px}.ed-metric strong{font-size:23px}}
 @media(max-width:620px){.ed-heading h1{font-size:25px}.ed-heading p{font-size:12px}.ed-overview,.ed-section{padding:18px 15px}.ed-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 14px}.ed-metric:first-child strong{font-size:34px}.ed-section-head{flex-direction:column;align-items:flex-start}.ed-section h2{font-size:19px}.ed-scope{align-self:flex-start}.ed-nav{gap:5px}.ed-nav .ed-button{padding:8px;font-size:12px}.ed-table,.ed-table tbody{display:block}.ed-table thead{display:none}.ed-table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px;border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0}.ed-table tbody th{grid-column:1/-1;font-size:17px;border-bottom:1px solid var(--line);padding:0 0 12px}.ed-table td{display:block;border:0;min-width:0;padding:0;font-size:13px}.ed-table td:before{content:attr(data-label);display:block;font-size:11px;color:var(--muted);margin-bottom:6px}.ed-table small{font-size:11px}.ed-table-wrap{overflow:visible}.ed-paper-grid,.ed-combo-grid{grid-template-columns:1fr}.ed-quadrant-groups{gap:18px 12px}.ed-chart-layout{gap:12px}.ed-quadrant{width:calc(100% + 16px);margin-left:-8px}.ed-reader .pr-head{flex-wrap:wrap}.ed-reader .pr-main{min-width:0}.ed-inspect{padding:17px}.ed-inspect dl{gap:8px 20px}.ed-inspect dl>div{flex-direction:column}.ed-inspect dd{text-align:left}.ed-top{margin-bottom:20px}.ed-page{margin-bottom:80px}}
@@ -421,3 +533,5 @@
   window.addEventListener('resize', function () { clearTimeout(chartResizeTimer); chartResizeTimer = setTimeout(function () { if (view && active(view) && !view.report) { var exam = currentExam(); if (exam) bindQuadrants(exam, model(exam)); } }, 120); });
   document.head.appendChild(style);
 })();
+
+;(function(){var s=document.createElement('style');s.textContent='.ed-ref-section{margin-top:16px}.ed-ref-section h3{font-size:14px;margin:0 0 10px}.ed-ref-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:10px}.ed-ref-card{border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}.ed-ref-head,.ed-ref-axis,.ed-ref-values,.ed-ref-diff{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.ed-ref-head{align-items:center}.ed-ref-head span,.ed-ref-axis,.ed-ref-values,.ed-ref-diff{font-size:12px;color:var(--muted)}.ed-ref-switch{display:flex;gap:5px;margin:10px 0}.ed-ref-switch button{border:0;border-radius:12px;background:transparent;color:var(--muted);padding:5px 10px;font:inherit;font-size:12px;cursor:pointer}.ed-ref-switch button[aria-pressed=true]{background:var(--accent);color:white}.ed-ref-track{margin:16px 5px 6px;height:8px;background:var(--line);border-radius:9px;position:relative}.ed-ref-track>i{height:100%;display:block;border-radius:9px;background:var(--accent);opacity:.6}.ed-ref-track>b{position:absolute;width:10px;height:10px;border:1px solid var(--card,#fff);border-radius:50%;top:50%;transform:translate(-50%,-50%)}.ed-ref-values{margin-top:10px}.ed-ref-values i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px}.ed-ref-values strong{color:var(--text)}.ed-ref-diff{margin-top:8px}.ed-ref-card[data-ref-selected=year] [data-reference-scope=class],.ed-ref-card[data-ref-selected=class] [data-reference-scope=year]{display:none}';document.head.appendChild(s);})();

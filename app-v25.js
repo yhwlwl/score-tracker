@@ -96,7 +96,7 @@
     var performance=rank===null?null:(typeof rankPerformanceV7==='function'?rankPerformanceV7(rank,participants):null);
     return{rank:rank,participants:participants,performance:performance};
   }
-  function scopeLabelV25(){return(state.rankScopeV16==='class')?'班排':'年排';}
+  function scopeLabelV25(){return rankScopeLabelV16(regionTrendActiveV16()?state.regionTrendV16:state.rankScopeV16);}
 
   // A) 年级/班级总人数的本机记忆与自动填充
   function peopleKeyV25(){return 'st_people_v25_'+(state.user&&state.user.username||'anon');}
@@ -375,7 +375,7 @@
     points.forEach(function(p){extra.forEach(function(s){var v=s.value(p.exam);if(v!==null)vals.push(v);});});
     if(!vals.length)return '<div class="empty-chart"><div><div class="empty-icon">⌁</div>这个科目还没有成绩数据</div></div>';
     // 动态纵轴，与主成绩图同算法（v3 chartHtml）
-    var axis=fullTrendAxisV25(vals,'scoreFinal');
+    var axis=fullTrendAxisV25(vals,'rate');
     var W=760,H=300,L=46,R=18,T=20,B=46;
     var cw=W-L-R,ch=H-T-B;
     var x=function(i){return points.length===1?L+cw/2:L+(i/(points.length-1))*cw;};
@@ -427,6 +427,7 @@
     var comboRow=(combos.length?'<span class="label">组合：</span>':'')+chip('总览')+chip('总分')+combos.map(function(c){return chip(c.name);}).join('');
     var subjectRow='<span class="label">科目：</span>'+(SUBJECTS||[]).map(function(s){return chip(s);}).join('');
     html=html.replace(/<div class="chips">([\s\S]*?)<\/div>/,function(m,inner){
+      if(regionTrendActiveV16())return '';
       return '<div class="combo-chips-v25">'+comboRow+'</div><div class="combo-chips-v25">'+subjectRow+'</div>';
     });
     // 侧栏「这一年的记录」：只留最有信息量的指标（次数/最高分/平均分/最近目标；删「次已出分」和与 Hero 重复的「最近变化」）
@@ -561,9 +562,9 @@
     if(!nums.length)return{min:0,max:100,ticks:5};
     var min=Math.min.apply(null,nums),max=Math.max.apply(null,nums),pad;
     if(kind==='scoreFinal'){
-      pad=Math.max(10,(max-min)*0.18);
-      max=Math.ceil((max+pad)/10)*10;
-      min=Math.max(0,Math.floor((min-pad)/10)*10);
+      pad=Math.max(7.5,(max-min)*0.18);
+      max=Math.ceil((max+pad)/5)*5;
+      min=Math.max(0,Math.floor((min-pad)/5)*5);
       if(max===min)max=min+100;
       return{min:min,max:max,ticks:5};
     }
@@ -580,6 +581,7 @@
         ?calcDynamicAxisRangeV6(nums,{minLimit:0,maxLimit:100,step:5,minSpan:20,padRatio:.16})
         :{min:0,max:100,ticks:5};
     }
+    if(kind==='rankPercent')return dynamicRangeV7(nums);
     if(kind==='rankRaw'){
       return (typeof rawRankAxisV11==='function')?rawRankAxisV11(nums):{min:Math.min.apply(null,nums),max:Math.max.apply(null,nums),ticks:5};
     }
@@ -592,11 +594,12 @@
     return fallback;
   }
   function hiddenTrendLineV25(label){
-    try{var h=JSON.parse(localStorage.getItem('st_legend_hidden_v31')||'{}');return !!(h&&typeof h==='object'&&h[label]===true);}catch(e){return false;}
+    try{var h=JSON.parse(localStorage.getItem('st_legend_hidden_v31')||'{}');return h&&Object.prototype.hasOwnProperty.call(h,label)?h[label]===true:/^(班级|年级)最高分$/.test(label);}catch(e){return false;}
   }
   function fullTrendSvgV25(){
     var exams=state.exams||[];
-    var subject=state.subject||'总分';
+    var region=regionTrendActiveV16();
+    var subject=region?'总分':(state.subject||'总分');
     var metric=state.trendMetric||'score';
     var basis=state.scoreBasis||'final';
     var scope=state.rankScopeV16||'year';
@@ -611,7 +614,7 @@
     if(isRawRank||isPercent){
       var rankSubjects=subject==='总览'?['总分'].concat(SUBJECTS):[subject];
       series=rankSubjects.map(function(s,i){
-        return{label:s,color:customTrendColorV25(s,colors[i%colors.length]),value:function(e){return isRawRank?rawRankValueV11(e,s):rankInfoV7(e,s).performance;}};
+        return{label:s,color:customTrendColorV25(s,colors[i%colors.length]),value:function(e){if(region){var info=regionRankInfoV16(e,s,state.regionTrendV16);return isRawRank?info.rank:info.performance;}return isRawRank?rawRankValueV11(e,s):rankInfoV7(e,s).performance;}};
       });
     }else if(basis==='raw'){
       if(subject==='总览'){
@@ -635,13 +638,13 @@
         ];
       }
     }
-    if(window.ScoreAverages)series=series.concat(window.ScoreAverages.series().map(function(s){return Object.assign({},s,{color:customTrendColorV25(s.label,s.color)});}));
+    if(!region&&window.ScoreAverages)series=series.concat(window.ScoreAverages.series().map(function(s){return Object.assign({},s,{color:customTrendColorV25(s.label,s.color)});}));
     var visible=series.filter(function(s){return !hiddenTrendLineV25(s.label)&&exams.some(function(e){return s.value(e)!==null;});});
     if(!visible.length)return '<div class="empty-chart"><div><div class="empty-icon">⌁</div>当前还没有可用于完整趋势的数据</div></div>';
     var points=exams.map(function(e){return{exam:e,values:visible.map(function(s){return s.value(e);})};});
     var flat=[];
     points.forEach(function(p){p.values.forEach(function(v){if(v!==null)flat.push(v);});});
-    var axisKind = scorePercent?'scoreFinal':(subject==='总览'
+    var axisKind = scorePercent?'rate':(subject==='总览'
       ? (isRawRank?'rankRaw':(isPercent?'rankPercent':'rate'))
       : (isRawRank?'rankRaw':(isPercent?'rankPercent':(basis==='raw'?'scoreRaw':'scoreFinal'))));
     var axis=fullTrendAxisV25(flat,axisKind);
@@ -689,7 +692,7 @@
   function openFullTrendV25(){
     var exams=state.exams||[];
     if(!exams.length)return toast('还没有考试记录');
-    var subject=state.subject||'总分';
+    var subject=regionTrendActiveV16()?'总分'+rankScopeLabelV16(state.regionTrendV16):(state.subject||'总分');
     var svgText=fullTrendSvgV25();
     var modal=document.createElement('div');
     modal.className='modal-backdrop full-trend-modal-v25';
@@ -713,7 +716,7 @@
     ensureRadarSelection=function ensureRadarSelectionV25(){
       var ids=state.radarSelection||[];
       var availableIds=new Set(radarPickerExamsV25().map(function(e){return e.id;}));
-      state.radarSelection=ids.filter(function(id){return availableIds.has(id);}).slice(0,4);
+      state.radarSelection=ids.filter(function(id){return availableIds.has(id);}).slice(0,5);
     };
   }
   var radarCardHtmlBeforeV25=(typeof radarCardHtml==='function')?radarCardHtml:null;
@@ -722,7 +725,7 @@
       var html=radarCardHtmlBeforeV25();
       var available=radarPickerExamsV25();
       var selected=state.radarSelection||[];
-      var picker='<div class="radar-selection-v25"><div class="radar-pick-v25"><button class="secondary" id="radarPickV25" type="button"'+(!available.length?' disabled':'')+'>'+(selected.length?'调整考试（已选 '+selected.length+'/4）':'选择考试（最多 4 次）')+'</button></div>';
+      var picker='<div class="radar-selection-v25"><div class="radar-pick-v25"><button class="secondary" id="radarPickV25" type="button"'+(!available.length?' disabled':'')+'>'+(selected.length?'调整考试（已选 '+selected.length+'/5）':'选择考试（最多 5 次）')+'</button></div>';
       if(selected.length){
         picker+='<div class="radar-picked-v25">'+selected.map(function(id){
           var e=(state.exams||[]).find(function(x){return x.id===id;});
@@ -746,10 +749,11 @@
       [{name:'未分类',list:available.filter(function(e){return !e.grade_level;})}]
     ).filter(function(g){return g.list.length;});
     groups.forEach(function(g){g.list.sort(function(a,b){return String(a.exam_date||'').localeCompare(String(b.exam_date||''));});});
-    var picked=new Set((state.radarSelection||[]).map(String));
+    var picked=new Set((state.radarSelection||[]).map(String)),selectionSource='manual';
+    try{window.__scoreTrackerTrack?.('radar_picker_opened',{available_count:available.length},'home');}catch(_){}
     var modal=document.createElement('div');
     modal.className='modal-backdrop';
-    modal.innerHTML='<div class="modal"><div class="modal-head"><h3>选择考试（最多 4 次）</h3><button class="close-btn" type="button">×</button></div><div class="modal-body">'
+    modal.innerHTML='<div class="modal"><div class="modal-head"><h3>选择考试（最多 5 次）</h3><button class="close-btn" type="button">×</button></div><div class="modal-body">'
       +groups.map(function(g){
         return '<div class="radar-pick-group-v25"><h4>'+escapeHtml(g.name)+'</h4>'
           +g.list.map(function(e){
@@ -757,7 +761,7 @@
           }).join('')
           +'</div>';
       }).join('')
-      +'<div class="modal-actions"><button class="secondary cancel-btn">取消</button><button class="primary" id="radarPickOkV25">确定</button></div></div></div>';
+      +'<div class="modal-actions"><button class="secondary" type="button" id="radarRecentFiveV25">最近5场</button><button class="secondary cancel-btn">取消</button><button class="primary" id="radarPickOkV25">确定</button></div></div></div>';
     document.body.appendChild(modal);
     var close=function(){modal.remove();};
     modal.querySelector('.close-btn').onclick=close;
@@ -765,12 +769,19 @@
     modal.onclick=function(e){if(e.target===modal)close();};
     modal.querySelectorAll('input[type="checkbox"]').forEach(function(b){
       b.addEventListener('change',function(){
-        if(modal.querySelectorAll('input[type="checkbox"]:checked').length>4){toast('最多选择 4 次考试');b.checked=false;}
+        selectionSource='manual';
+        if(modal.querySelectorAll('input[type="checkbox"]:checked').length>5){toast('最多选择 5 次考试');b.checked=false;}
       });
     });
+    modal.querySelector('#radarRecentFiveV25').onclick=function(){
+      selectionSource='recent_five';
+      var latest=new Set(available.slice().sort(function(a,b){return String(b.exam_date||'').localeCompare(String(a.exam_date||''))||String(b.id).localeCompare(String(a.id));}).slice(0,5).map(function(e){return String(e.id);}));
+      modal.querySelectorAll('input[type="checkbox"]').forEach(function(b){b.checked=latest.has(b.value);});
+    };
     modal.querySelector('#radarPickOkV25').onclick=function(){
-      state.radarSelection=[].slice.call(modal.querySelectorAll('input[type="checkbox"]:checked')).map(function(b){return b.value;});
+      state.radarSelection=[].slice.call(modal.querySelectorAll('input[type="checkbox"]:checked')).slice(0,5).map(function(b){return b.value;});
       if(state.radarSelection.length&&typeof ensureRadarSelection==='function')ensureRadarSelection();
+      try{window.__scoreTrackerTrack?.('radar_picker_confirmed',{selection_count:state.radarSelection.length,source:selectionSource},'home');}catch(_){}
       close();render();
     };
   }
@@ -1023,7 +1034,7 @@
     if(save)save.onclick=function(){
       var svgText=extractChartSvgV25();
       if(!svgText)return toast('当前还没有图表可保存');
-      downloadSvgAsPngV25(svgText,trendFileNameV25(state.subject||'趋势'));
+      downloadSvgAsPngV25(svgText,trendFileNameV25(regionTrendActiveV16()?'总分'+rankScopeLabelV16(state.regionTrendV16):(state.subject||'趋势')));
     };
     // 考试记录排序
     applyStoredOrderV25();
