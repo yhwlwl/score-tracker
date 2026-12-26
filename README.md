@@ -85,17 +85,19 @@ Score Tracker 是一个面向高中及其他有长期考试记录需求的学生
 
 ### 成绩趋势与分析
 
-<table>
-<tr>
-<td colspan="2" align="center"><img src="docs/images/IMG_4295.jpeg" alt="长期成绩趋势" width="880"><br><sub>成绩轨迹 · 总分与单科趋势</sub></td>
-</tr>
-<tr>
-<td align="center" width="50%"><img src="docs/images/IMG_4296.jpeg" alt="六科学科雷达" width="425"><br><sub>雷达对比与科目结构</sub></td>
-<td align="center" width="50%"><img src="docs/images/IMG_4297.jpeg" alt="全量统计矩阵" width="425"><br><sub>历史矩阵与个人纪录</sub></td>
-</tr>
-</table>
+![成绩轨迹：长期成绩趋势](docs/images/2026-12/trend-display.jpg)
 
-<sub>以上三张为既有公开产品截图，用于展示核心功能，界面可能随版本更新。</sub>
+*总分、单科与组合趋势*
+
+![成绩轨迹：六科学科雷达](docs/images/2026-12/radar-display.jpg)
+
+*雷达对比与科目结构*
+
+![成绩轨迹：全量统计矩阵](docs/images/2026-12/matrix-display.jpg)
+
+*历史矩阵与个人纪录*
+
+<sub>既有公开产品截图，已优化为移动端易加载的版本；界面可能随版本更新。</sub>
 
 ### 新版成绩报告 · 2026 年 12 月
 
