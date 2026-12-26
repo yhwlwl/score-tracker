@@ -85,15 +85,15 @@ Score Tracker 是一个面向高中及其他有长期考试记录需求的学生
 
 ### 成绩趋势与分析
 
-![成绩轨迹：长期成绩趋势](docs/images/2026-12/trend-display.jpg)
+![成绩轨迹：长期成绩趋势](https://github.com/yhwlwl/score-tracker/blob/90633974561d4ab19b8c9a62f35e1cffdc40e993/docs/images/2026-12/trend-display.jpg?raw=true)
 
 *总分、单科与组合趋势*
 
-![成绩轨迹：六科学科雷达](docs/images/2026-12/radar-display.jpg)
+![成绩轨迹：六科学科雷达](https://github.com/yhwlwl/score-tracker/blob/90633974561d4ab19b8c9a62f35e1cffdc40e993/docs/images/2026-12/radar-display.jpg?raw=true)
 
 *雷达对比与科目结构*
 
-![成绩轨迹：全量统计矩阵](docs/images/2026-12/matrix-display.jpg)
+![成绩轨迹：全量统计矩阵](https://github.com/yhwlwl/score-tracker/blob/90633974561d4ab19b8c9a62f35e1cffdc40e993/docs/images/2026-12/matrix-display.jpg?raw=true)
 
 *历史矩阵与个人纪录*
 
