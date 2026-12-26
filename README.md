@@ -45,6 +45,44 @@ Score Tracker 是一个面向高中及其他有长期考试记录需求的学生
 
 ## 产品实景
 
+### AI 学情问答
+
+基于历史成绩、得分率和相对排名，展开有依据的答复、交互图表和下一步复盘建议。
+
+<table>
+<tr>
+<td align="center" width="50%"><img src="docs/images/2026-12/ai-answer.jpg" alt="AI 学情助手回答及交互趋势图" width="420"><br><sub>结合成绩变化与历史趋势的回答</sub></td>
+<td align="center" width="50%"><img src="docs/images/2026-12/ai-actions.jpg" alt="AI 学情问答复盘建议与依据" width="420"><br><sub>具体复盘建议、关联依据及追问</sub></td>
+</tr>
+</table>
+
+### AI 图片识别 · 快速录入
+
+支持多图识别、长图处理、识别进度与结构化结果。核对并编辑内容后，再将结果填入考试表单。
+
+<table>
+<tr>
+<td align="center" width="50%"><img src="docs/images/2026-12/vision.jpg" alt="快速录入与识别进度" width="400"><br><sub>图片选择及六步识别流程</sub></td>
+<td align="center" width="50%"><img src="docs/images/2026-12/vision-result.jpg" alt="图片识别结果确认填入" width="400"><br><sub>可编辑的识别结果与确认填入</sub></td>
+</tr>
+</table>
+
+### 徽章与成就馆
+
+51 枚成就徽章，六种稀有等级，支持收藏、代表徽章和成就历程。
+
+<div align="center"><img src="docs/images/2026-12/achievements.jpg" alt="成就馆与徽章收藏展示" width="850"></div>
+
+### 个性化建议与智能提醒
+
+系统根据个人考试记录发现值得留意的变化，给出目标调整、科目波动、个人纪录等提示，也会推荐可继续追问的学情问题。
+
+<div align="center"><img src="docs/images/2026-12/recommendations.jpg" alt="首页个性化学情推荐问题" width="850"><br><sub>基于最近考试记录的推荐提问</sub></div>
+
+<div align="center"><img src="docs/images/2026-12/insights.jpg" alt="个人纪录、学科变化和目标校准智能提醒" width="850"><br><sub>个人纪录、连续变化、目标调整与判断依据</sub></div>
+
+> 以上新版界面图为 2026 年 12 月 26 日使用正式前端进行隔离演示的实际渲染。考试、徽章收藏、AI 答复及识别服务返回均为合成示例；不包含学生个人资料，也不代表在线模型实测效果、耗时、额度或徽章达成率。
+
 ### 成绩趋势与分析
 
 <table>
